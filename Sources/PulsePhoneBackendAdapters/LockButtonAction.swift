@@ -3,7 +3,7 @@ public struct LockButtonAction: Sendable {
         commandID: "button.lock",
         routeID: "coredevice.button.lock",
         usage: 0x30,
-        holdMilliseconds: 500
+        holdMilliseconds: 50
     )
 
     private let runner: SystemButtonActionRunner

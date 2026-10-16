@@ -630,13 +630,24 @@ func TestButtonResultIncludesLegacyTimingFields(t *testing.T) {
 	}
 }
 
-func TestButtonPressesMatchPythonDurationsAndRouteProjection(t *testing.T) {
+func TestButtonPressesMatchContractDurationsAndRouteProjection(t *testing.T) {
 	presses, ok := buttonPresses("button.appSwitcher")
 	if !ok || !reflect.DeepEqual(presses, []buttonPress{
 		{usage: 0x40, hold: 35 * time.Millisecond},
 		{usage: 0x40, hold: 35 * time.Millisecond},
 	}) {
 		t.Fatalf("app switcher presses = %#v", presses)
+	}
+	// Lock must remain below the observed 400ms long-press threshold. The
+	// remaining single-press buttons retain their existing 50ms contract.
+	for command, usage := range map[string]uint16{
+		"button.home": 0x40, "button.lock": 0x30, "button.mute": 0xe2,
+		"button.volumeDown": 0xea, "button.volumeUp": 0xe9,
+	} {
+		got, valid := buttonPresses(command)
+		if !valid || !reflect.DeepEqual(got, []buttonPress{{usage: usage, hold: 50 * time.Millisecond}}) {
+			t.Fatalf("%s short press = %#v", command, got)
+		}
 	}
 	if _, ok := buttonPresses("button.unknown"); ok {
 		t.Fatal("unknown button command accepted")

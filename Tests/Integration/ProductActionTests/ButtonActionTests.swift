@@ -8,7 +8,7 @@ import XCTest
 final class ButtonActionTests: XCTestCase {
     func testFrozenSingleButtonMappingsAndReleaseBarrier() throws {
         let cases: [(SystemButtonDescriptor, UInt16, UInt64)] = [
-            (LockButtonAction.descriptor, 0x30, 500),
+            (LockButtonAction.descriptor, 0x30, 50),
             (VolumeButtonAction(direction: .up, transport: transport()).descriptor, 0xe9, 50),
             (VolumeButtonAction(direction: .down, transport: transport()).descriptor, 0xea, 50),
             (DeviceMuteAction.descriptor, 0xe2, 50),
@@ -79,7 +79,7 @@ final class ButtonActionTests: XCTestCase {
         }
         XCTAssertEqual(recorder.events, [
             .button(usage: 0x30, pressed: true),
-            .wait(milliseconds: 500),
+            .wait(milliseconds: 50),
             .button(usage: 0x30, pressed: false),
             .cleanup,
         ])

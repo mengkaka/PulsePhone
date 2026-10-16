@@ -148,8 +148,10 @@ func installAppWithDependencies(config OneShotConfig, requestID string, payload 
 	if !time.Now().Before(responseDeadline) {
 		return nil, installFailure("notCommitted", "installationProxyRequest")
 	}
+	// Let installation coordination end a foreground target process for this
+	// explicit update, rather than waiting at background-update priority.
 	if err := service.send(map[string]any{
-		"ClientOptions": map[string]any{},
+		"ClientOptions": map[string]any{"IsUserInitiated": true},
 		"Command":       "Install",
 		"PackagePath":   remotePath,
 	}); err != nil {

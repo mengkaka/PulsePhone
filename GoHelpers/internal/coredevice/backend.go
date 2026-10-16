@@ -1376,7 +1376,7 @@ func buttonPresses(command string) ([]buttonPress, bool) {
 	case "button.appSwitcher":
 		return []buttonPress{{usage: 0x40, hold: 35 * time.Millisecond}, {usage: 0x40, hold: 35 * time.Millisecond}}, true
 	case "button.lock":
-		return []buttonPress{{usage: 0x30, hold: 500 * time.Millisecond}}, true
+		return []buttonPress{{usage: 0x30, hold: 50 * time.Millisecond}}, true
 	case "button.mute":
 		return []buttonPress{{usage: 0xe2, hold: 50 * time.Millisecond}}, true
 	case "button.volumeDown":

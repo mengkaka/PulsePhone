@@ -36,7 +36,7 @@ func TestInstallRouteCompletesLegacySequenceAndClosesResources(t *testing.T) {
 		t.Fatalf("result = %#v, want %#v", result, want)
 	}
 	if want := []map[string]any{{
-		"ClientOptions": map[string]any{},
+		"ClientOptions": map[string]any{"IsUserInitiated": true},
 		"Command":       "Install",
 		"PackagePath":   remoteStagingDirectory + "/00000000-0000-0000-0000-000000000001.ipa",
 	}}; !reflect.DeepEqual(service.sent, want) {

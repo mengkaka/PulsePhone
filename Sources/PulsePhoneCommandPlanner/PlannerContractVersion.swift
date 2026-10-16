@@ -1,7 +1,7 @@
 import PulsePhoneCommandCatalog
 
 public enum PlannerContractVersion {
-  public static let current = "planner-contract.v7-20261014"
+  public static let current = "planner-contract.v8-20261016"
 
   public static func identity(version: String = current) -> PlannerContractIdentity {
     PlannerContractIdentity(

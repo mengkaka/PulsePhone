@@ -64,8 +64,8 @@
 | `OBS-038` | 新用户目录下Runtime启动被Developer Image store目录初始化阻断 | High | `investigating` | 目录回归、完整构建和make check通过；等待fresh-user packaged验证 |
 | `OBS-040` | 连续 launch 的 RemoteXPC 编号及失效 appControl 缓存导致 EOF | High | `resolved` | `2a2790c`；奇数序列/局部恢复/分类回归及 build 18 独立真机连续启动通过 |
 | `OBS-039` | iOS 26.6 安装签名测试 IPA 在 AFC staging 初始化阶段失败 | Medium | `resolved` | `e7ef4ac`修复AFC状态4/8与0/16；build 7缺目录及已有目录安装/卸载真机通过 |
-| `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 两机IsUserInitiated实验已通过；等待正式实现、Gate与全局生产包验收 |
-| `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 两机50ms短按实验已通过；等待正式实现、Catalog身份更新与全局生产包验收 |
+| `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 安装选项实现与请求回归已完成；等待干净提交完整Gate与全局生产包验收 |
+| `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 50ms映射与Catalog身份联动已完成；等待完整Gate与全局生产包验收 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1706,7 +1706,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 已验证方案：只在InstallationProxy请求中设置boolean `ClientOptions.IsUserInitiated=true`，iOS 18.7.8与boya iOS 26.6 (`23G71`)的前台`.app`/IPA覆盖更新四项均在约1秒完成；日志确认UserWaiting/Absolute语义，无额外Home或手工kill。证据保留于`build/observations/foreground-install-lock-20261016/diagnostics/install-option-experiment/acceptance.json`与同目录设备日志。
 - 修复要求：共享Install请求固定携带该选项；保持单次Install、原签名/源文件校验、direct-only兼容和commit/outcome边界，不增加设备进程管理、前台检测或DDI依赖。
 - 关闭条件：真实请求参数回归、完整make check、生产签名/公证包全局安装后，两台目标均完成前台`.app`与IPA覆盖安装且apps确认bundle存在；保存exact source/candidate/hash/CLI结果。
-- 当前下一动作：实现固定安装选项、运行回归并完成用户指定的提交/合并/生产包全局安装流程。
+- 实现checkpoint：共享Install请求固定发送boolean `IsUserInitiated=true`；既有请求序列回归先在旧实现失败、修复后通过。提交后客户端继续语义保持原合同，本修复不改变取消协议。
+- 当前下一动作：在干净提交上运行完整make check，再按用户顺序合并、清理worktree、生产签名/公证并全局安装验收。
 
 ## OBS-042：Lock长按时长导致Siri或无锁屏效果
 
@@ -1716,4 +1717,5 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 历史：500ms由`a83e313`在2026-07-20首次引入，`3ca0f6e`迁移Go时保留；不是近期把短按改为长按。实验材料保留于`build/observations/foreground-install-lock-20261016/diagnostics/lock/`。
 - 修复要求：仅将Lock改为50ms，其他按键时序不变；同步Swift描述、Go生产映射、Catalog fixture与plannerContractVersion，并保留异常时配对释放。
 - 关闭条件：按钮映射/释放回归、完整make check、生产包全局安装后两台目标从已解锁前台状态执行真实button.lock，确认熄屏并唤醒至锁屏页；保存exact source/candidate/hash/CLI结果。
-- 当前下一动作：同步50ms实现和身份fixture，完成用户指定的生产包全局安装与两台设备验收。
+- 实现checkpoint：Go生产映射与Swift描述均改50ms，其他按键时序不变；Go及Swift映射/异常释放回归同步。Planner Contract升为`planner-contract.v8-20261016`，Catalog projection/hash、当前身份fixture、Client与Runtime冻结身份同步。
+- 当前下一动作：干净提交完整make check，随后生产包全局安装并完成两台设备锁屏验收。
