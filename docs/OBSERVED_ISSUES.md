@@ -64,8 +64,8 @@
 | `OBS-038` | 新用户目录下Runtime启动被Developer Image store目录初始化阻断 | High | `investigating` | 目录回归、完整构建和make check通过；等待fresh-user packaged验证 |
 | `OBS-040` | 连续 launch 的 RemoteXPC 编号及失效 appControl 缓存导致 EOF | High | `resolved` | `2a2790c`；奇数序列/局部恢复/分类回归及 build 18 独立真机连续启动通过 |
 | `OBS-039` | iOS 26.6 安装签名测试 IPA 在 AFC staging 初始化阶段失败 | Medium | `resolved` | `e7ef4ac`修复AFC状态4/8与0/16；build 7缺目录及已有目录安装/卸载真机通过 |
-| `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 安装选项实现与请求回归已完成；等待干净提交完整Gate与全局生产包验收 |
-| `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 50ms映射与Catalog身份联动已完成；等待完整Gate与全局生产包验收 |
+| `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 0.2.4生产包已全局交付，完整Gate与iOS26入口通过；iOS18离线补验见DV-018 |
+| `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1707,7 +1707,9 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 修复要求：共享Install请求固定携带该选项；保持单次Install、原签名/源文件校验、direct-only兼容和commit/outcome边界，不增加设备进程管理、前台检测或DDI依赖。
 - 关闭条件：真实请求参数回归、完整make check、生产签名/公证包全局安装后，两台目标均完成前台`.app`与IPA覆盖安装且apps确认bundle存在；保存exact source/candidate/hash/CLI结果。
 - 实现checkpoint：共享Install请求固定发送boolean `IsUserInitiated=true`；既有请求序列回归先在旧实现失败、修复后通过。提交后客户端继续语义保持原合同，本修复不改变取消协议。
-- 当前下一动作：在干净提交上运行完整make check，再按用户顺序合并、清理worktree、生产签名/公证并全局安装验收。
+- 生产交付checkpoint：`1519b9c`合同、`d5b0a71`实现与回归已快进合入main；feature worktree/分支已清理。干净feature完整`make check`和合并后main `make build`通过。source `d5b0a71d0569d97db8e308c4e334dc10bad5709b`构建生产`0.2.4 (1)`，Developer ID/hardened runtime/timestamp、notarization Accepted、staple、Gatekeeper及ZIP字节/权限一致性均通过；archive SHA-256=`da9674a37be642e9b26166ad04d66a7420022127446e677d4ce542cc2f140ac6`。经self install全局更新，installed四个executable及整个bundle与生产staging一致。
+- 正式入口验收：boya / iOS26.6 (`23G71`)使用已全局安装的0.2.4完成前台`.app`及IPA覆盖安装，均返回installed且apps确认bundle存在，无额外Home或手工kill。证据`build/observations/foreground-install-lock-20261016/global-acceptance-connected/`。
+- 当前下一动作：完成`DV-018`的iOS18 exact生产包补验后关闭本OBS。实现与用户指定的提交/合并/清理/生产构建/全局安装已完成；设备缺席不计通过，状态保留investigating以遵守原两机关闭条件。
 
 ## OBS-042：Lock长按时长导致Siri或无锁屏效果
 
@@ -1718,4 +1720,5 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 修复要求：仅将Lock改为50ms，其他按键时序不变；同步Swift描述、Go生产映射、Catalog fixture与plannerContractVersion，并保留异常时配对释放。
 - 关闭条件：按钮映射/释放回归、完整make check、生产包全局安装后两台目标从已解锁前台状态执行真实button.lock，确认熄屏并唤醒至锁屏页；保存exact source/candidate/hash/CLI结果。
 - 实现checkpoint：Go生产映射与Swift描述均改50ms，其他按键时序不变；Go及Swift映射/异常释放回归同步。Planner Contract升为`planner-contract.v8-20261016`，Catalog projection/hash、当前身份fixture、Client与Runtime冻结身份同步。
-- 当前下一动作：干净提交完整make check，随后生产包全局安装并完成两台设备锁屏验收。
+- 生产交付checkpoint：同`OBS-041`的source `d5b0a71`、生产0.2.4 (1)、签名/公证/全局byte identity与完整Gate。全局`button lock`在boya iOS26.6从ENV Probe前台执行，约0.119秒返回acknowledged；截图确认熄屏，Home唤醒后为锁屏页。证据同目录`ios26-before-lock.png`、`ios26-after-lock.png`、`ios26-lockscreen.png`及CLI JSON。
+- 当前下一动作：完成`DV-018`的iOS18 exact生产包补验后关闭本OBS。该设备在最终验收窗口未出现在USB列表，未将此前独立50ms实验替代为本生产包入口通过。

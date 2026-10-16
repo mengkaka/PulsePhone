@@ -41,7 +41,7 @@ deferred -> ready -> verifying
 
 | ID | 暂缓验证 | 范围 | 状态 | 激活条件 |
 | --- | --- | --- | --- | --- |
-| `DV-001` | Apple notarization与外部分发凭据 | Optional High-Assurance / external distribution | `verified` | 0.2.3 build 1 已完成明确授权的签名、公证、staple、Gatekeeper与归档校验；未来candidate须重新验证 |
+| `DV-001` | Apple notarization与外部分发凭据 | Optional High-Assurance / external distribution | `verified` | 0.2.4 build 1 已完成本轮签名、公证、staple、Gatekeeper与归档/全局安装一致性；未来candidate须重新验证 |
 | `DV-002` | clean macOS、可搬移安装与无开发环境运行 | Optional High-Assurance | `deferred` | 提供可重置clean macOS 14 arm64主机或VM |
 | `DV-003` | 两台并发USB iPhone与错目标安全矩阵 | Optional High-Assurance / target safety extension | `deferred` | 至少两台设备可稳定同时连接并允许执行受控多设备场景 |
 | `DV-004` | legacy、iOS 17.x与broad OS exact-build矩阵 | Optional High-Assurance / compatibility extension | `deferred` | 对应设备在执行窗口可用；broad claim具备固定lower/intermediate/upper slots |
@@ -58,6 +58,7 @@ deferred -> ready -> verifying
 | `DV-015` | OmniParser增强协议、资源与大样本端到端矩阵 | Element external service validation | `deferred` | baseline `/parse/` 由OBS-028实现；owner激活未来版本化协议、资源和大样本验证 |
 | `DV-016` | Element批准数据集、Apple private分发与跨主机资源矩阵 | Element release/accuracy validation | `deferred` | owner批准真实数据集和隐私流程，并提供目标macOS主机矩阵、分发决定及受控资源场景 |
 | `DV-017` | Go helper 迁移的能力与外部分发闭环 | Python-to-Go P0/P1 package closure | `deferred` | 提供受控签名IPA/profile、legacy/modern设备、personalized资产/TSS窗口、实体reconnect与外部分发环境 |
+| `DV-018` | 0.2.4全局生产包在iOS18.7.8的前台覆盖安装与Lock补验 | Exact candidate device acceptance | `deferred` | 00008101-000928EC3E38001E重新出现在USB列表且可运行ENV Probe |
 
 ## 4. 暂缓项
 
@@ -71,6 +72,8 @@ deferred -> ready -> verifying
 - 证据：`build/evidence/release-0.2.3-build1/`中的`release-result.json`、`release-app.log`、`archive-validation.log`、`verification.json`及`release-notes.md`；发布tag `v0.2.3`。
 - 声明边界：只关闭上述exact candidate的签名/公证/归档验证，不代表clean host、扩展OS矩阵或最终Formal profile全部通过；未来candidate须重新执行本项验证。
 - 通过条件：对exact candidate完成签名、公证、staple、Gatekeeper和byte identity验证并保存允许的证据。
+
+- 0.2.4生产包追加验证：source `d5b0a71d0569d97db8e308c4e334dc10bad5709b`、build 1，archive SHA-256 `da9674a37be642e9b26166ad04d66a7420022127446e677d4ce542cc2f140ac6`，notary submission `5a784db9-85db-4623-a4c4-3292edb3fdba` Accepted；Developer ID/hardened runtime/timestamp、staple、Gatekeeper、ZIP与全局installed的byte/mode identity均通过。证据`build/observations/foreground-install-lock-20261016/`。本轮只构建并本机全局安装，没有创建外部发布tag或上传GitHub Release。
 
 ### DV-002 clean macOS、可搬移安装与无开发环境运行
 
@@ -264,3 +267,12 @@ deferred -> ready -> verifying
 ## 6. 当前结论
 
 Default Product Delivery的上一阶段实施台账已经封存。本文所有当前条目均不自动阻塞普通OBS修复循环，但会限制相应设备、环境、高保障或外部分发声明。主Agent在没有可执行OBS时，应报告仍存的`deferred`范围，不得把它们静默计为产品无风险或验证通过。
+
+
+### DV-018 0.2.4全局生产包在iOS18.7.8的补充入口验收
+
+- 状态：`deferred`；执行事实：`notTested`，不是通过，也不是已复现的本candidate失败。关联`OBS-041`、`OBS-042`；两OBS保留investigating，原两机关闭条件不删除。
+- 精确candidate：source `d5b0a71d0569d97db8e308c4e334dc10bad5709b`，全局生产`0.2.4 (1)`，archive SHA-256 `da9674a37be642e9b26166ad04d66a7420022127446e677d4ce542cc2f140ac6`；Developer ID签名、公证、staple、Gatekeeper及全局安装byte identity已通过。
+- 缺失前提：2026-10-17最终验收时，两次全局devices枚举均只返回boya iOS26.6。目标`00008101-000928EC3E38001E` / iOS18.7.8 (`22H352`)不在USB列表。未提交该设备的安装或Lock命令。证据`build/observations/foreground-install-lock-20261016/global-acceptance/devices.stdout.json`及`global-acceptance-connected/summary.json`。
+- 已有但不替代的证据：此前同设备独立IsUserInitiated `.app`/IPA前台更新和50ms Power实验通过；本生产包在boya iOS26.6全局CLI的对应三项通过。不得将它们写成本candidate在iOS18上已经验证。
+- 恢复条件/步骤：重新连接并解锁该USB iPhone，核对全局version与exact candidate；ENV Probe前台分别执行一次.app和IPA覆盖安装并用apps确认，再从前台执行button lock，确认熄屏、Home唤醒至锁屏页。保存CLI/截图/source/hash后标记verified并按结果关闭或继续对应OBS。
