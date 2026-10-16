@@ -64,6 +64,8 @@
 | `OBS-038` | 新用户目录下Runtime启动被Developer Image store目录初始化阻断 | High | `investigating` | 目录回归、完整构建和make check通过；等待fresh-user packaged验证 |
 | `OBS-040` | 连续 launch 的 RemoteXPC 编号及失效 appControl 缓存导致 EOF | High | `resolved` | `2a2790c`；奇数序列/局部恢复/分类回归及 build 18 独立真机连续启动通过 |
 | `OBS-039` | iOS 26.6 安装签名测试 IPA 在 AFC staging 初始化阶段失败 | Medium | `resolved` | `e7ef4ac`修复AFC状态4/8与0/16；build 7缺目录及已有目录安装/卸载真机通过 |
+| `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 两机IsUserInitiated实验已通过；等待正式实现、Gate与全局生产包验收 |
+| `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 两机50ms短按实验已通过；等待正式实现、Catalog身份更新与全局生产包验收 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1694,3 +1696,24 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 精确实体闭环：上述源码的 development 0.2.2 build 18 已全局安装，CLI/Runtime/两个 Helper 哈希与 held candidate 一致。boya-iPhone / iOS 26.6 (23G71) 经全局 CLI 连续 8 次启动 ENV Probe 成功；不存在 bundle 明确返回 appNotInstalled 与 CoreDevice 10002/NSOSStatus -10814，随后 launch 仍成功。三张截图确认 PID 3183→3184→3185、abc-8/def11→after-rejection/empty→不传 env 全 unset；测试 App 卸载、apps 确认不存在，Runtime 最终 notRunning。恢复故障由 production Backend/CoreDeviceService framing/race 验证，本次未强制物理 USB 故障；其他 OS 实体矩阵由 DV-013 保留，不扩大通过范围。
 - 初始验收重叠：另一 owner 授权任务同时控制同机，首次 install/launch 有 transportFailure，stop 一度 controlBusy；保留原始失败，不计为通过，也不认定唯一因果。确认另一任务完成后独立 install/launch 全流程成功。
 - 证据：`build/observations/remotexpc-launch-fix-20261014/`（gate/race/负向编号回归、candidate/组件哈希、CLI envelopes、截图/hash、cleanup 及重叠试跑）；candidate input hash `ae90c673dccf979df6fe32be3ceb3b4e1a6cda42c50f661d2c508f887c9255a5`，App content hash `518328473dc225a4793726eb098ab718ad65cd94e0d7f2b798c1224a0d629d91`。
+
+
+## OBS-041：前台App覆盖安装等待安装协调终止权限
+
+- 状态：`investigating`；发现日期：2026-10-16。范围：CLI/GUI共享的direct InstallationProxy `.app`/IPA安装。
+- 合同：PRD §9.10；TRD 06 §25 app.install。
+- 直接证据：iOS 18.7.8 (`22H352`)的默认空ClientOptions更新被标记为Background，等待`IXAppCoordinationStateWaitingForPlaceholderAssertion`，终止条件为NonInteractive；Home使目标退后台或结束目标进程后原请求完成。重复安装请求在同一DirectHelper executor串行排队；Ctrl+C退出客户端后已提交安装仍继续。
+- 已验证方案：只在InstallationProxy请求中设置boolean `ClientOptions.IsUserInitiated=true`，iOS 18.7.8与boya iOS 26.6 (`23G71`)的前台`.app`/IPA覆盖更新四项均在约1秒完成；日志确认UserWaiting/Absolute语义，无额外Home或手工kill。证据保留于`build/observations/foreground-install-lock-20261016/diagnostics/install-option-experiment/acceptance.json`与同目录设备日志。
+- 修复要求：共享Install请求固定携带该选项；保持单次Install、原签名/源文件校验、direct-only兼容和commit/outcome边界，不增加设备进程管理、前台检测或DDI依赖。
+- 关闭条件：真实请求参数回归、完整make check、生产签名/公证包全局安装后，两台目标均完成前台`.app`与IPA覆盖安装且apps确认bundle存在；保存exact source/candidate/hash/CLI结果。
+- 当前下一动作：实现固定安装选项、运行回归并完成用户指定的提交/合并/生产包全局安装流程。
+
+## OBS-042：Lock长按时长导致Siri或无锁屏效果
+
+- 状态：`investigating`；发现日期：2026-10-16。范围：CLI与GUI共享的button.lock。
+- 合同：PRD §6.4；TRD 06 §26.7。
+- 根因：Go与Swift均使用Consumer 0x0C / usage 0x30 / hold 500ms。boya iOS 26.6的SpringBoard明确在400ms识别长按并进入Siri路径；iOS 18.7.8实测500ms弹出Siri。50ms实验在两台设备均熄屏，唤醒后显示锁屏页。将RemoteXPC编号改回旧1/2仍复现500ms无效，排除该编号改动为必要条件。
+- 历史：500ms由`a83e313`在2026-07-20首次引入，`3ca0f6e`迁移Go时保留；不是近期把短按改为长按。实验材料保留于`build/observations/foreground-install-lock-20261016/diagnostics/lock/`。
+- 修复要求：仅将Lock改为50ms，其他按键时序不变；同步Swift描述、Go生产映射、Catalog fixture与plannerContractVersion，并保留异常时配对释放。
+- 关闭条件：按钮映射/释放回归、完整make check、生产包全局安装后两台目标从已解锁前台状态执行真实button.lock，确认熄屏并唤醒至锁屏页；保存exact source/candidate/hash/CLI结果。
+- 当前下一动作：同步50ms实现和身份fixture，完成用户指定的生产包全局安装与两台设备验收。

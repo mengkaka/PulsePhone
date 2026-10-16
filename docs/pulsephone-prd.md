@@ -210,7 +210,7 @@ iOS 17+ 是完整功能的目标兼容范围，包括：
 - GUI pointer interaction。
 - GUI Keyboard Capture。
 - CLI tap、drag、swipe。
-- Home、App Switcher、Lock、Volume Up、Volume Down、Device Mute。
+- Home、App Switcher、Lock、Volume Up、Volume Down、Device Mute。Lock 为 50ms 的 Power 短按，避免把锁屏动作识别为长按 Siri；其余按键时序保持既有合同。
 - Rotate。
 - Unicode `type --text`，以及有界的 Text HID 按键、光标、清空和输入法循环命令。
 - Screenshot。
@@ -1025,6 +1025,8 @@ preview frame 必须匹配目标 UDID、source/connection epoch 和 geometry rev
 root 与 fallback child 是两个 append-once action。Client 只写 root terminal，Runtime 只写 child terminal；两者不得共用 actionID，也不得由 Client 和 Runtime 对同一 actionID 分别写 terminal。
 
 ### 9.10 App 安装
+
+安装按用户主动发起的安装/更新处理。覆盖安装目标 App 正在前台运行时，由系统安装协调服务结束旧目标进程并完成替换；正常路径不要求用户先退出 App，不额外发送 Home、不枚举或主动 kill 设备进程，也不增加 Developer Support 准备前提。安装完成不自动重新启动目标 App。已提交安装的客户端退出不代表设备安装取消，不自动重复提交。
 
 Live 窗口整体接受单个 `.ipa`普通文件或 `.app`目录的文件拖放，范围包括视频画面、底部控制区和顶部工具栏/标题栏。合法候选进入窗口后显示蓝色边框，跨窗口内区域移动不得闪烁；拖出窗口、取消、松开或关闭窗口时清除边框。多个文件、其他格式或节点类型不匹配的候选不显示可安装边框，不提交安装。边框只提供反馈，不截获普通点击、设备手势或键盘输入，并随窗口缩放/fullscreen适配。
 

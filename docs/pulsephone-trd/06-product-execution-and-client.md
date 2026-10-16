@@ -216,7 +216,7 @@ DVT把map传入`launchSuspendedProcessWithDevicePath:bundleIdentifier:environmen
 
 临时目录使用系统temp下本请求唯一0700目录，归档0600，ZIP Store及每次至多1MiB读写，不依赖system Python、zip CLI或Xcode工具；整个归档少于4GiB、非ZIP64，超过限制在设备提交前返回`invalidIPA/notCommitted`。归档与文件树扫描遵守同一installation absolute deadline；打开设备服务前和`VerifyUnchanged`（上传结束、Install提交前）检查源snapshot。terminal前关闭锚点和临时IPA并删除临时目录，不删除源App；异常退出仅可能遗留系统temp中的私有文件，不把临时路径写入日志。`.ipa`仍按原路径执行时校验与上传，无额外打包步骤。
 
-DirectHelper在同一target-bound Lockdown lease中打开 AFC 和 InstallationProxy。IPA上传到本次request唯一的 `/PublicStaging/PulsePhone` remote file，每次host read和AFC write均不得超过1 MiB；AFC handle关闭后才提交一次 InstallationProxy `Install`，只有backend `Status=Complete`才返回 `bundleID + disposition=installed`。remote staging file、AFC、InstallationProxy和Lockdown lease必须在terminal前best-effort清理；不删除或改写host源IPA/App，不自动launch，不rollback已提交安装。Install request提交前的service/upload失败返回`installFailed/notCommitted`；提交后明确backend拒绝返回`installFailed/committed`；提交后transport loss或30分钟absolute deadline耗尽返回`outcomeUnknown/unknown`。Client、Runtime和Helper不得用通用60秒socket/helper等待提前截断该30分钟deadline。
+DirectHelper在同一target-bound Lockdown lease中打开 AFC 和 InstallationProxy。IPA上传到本次request唯一的 `/PublicStaging/PulsePhone` remote file，每次host read和AFC write均不得超过1 MiB；AFC handle关闭后才提交一次 InstallationProxy `Install`，`ClientOptions`固定包含boolean `IsUserInitiated=true`，由系统按用户发起更新处理并取得目标进程终止权限，避免后台优先级更新等待前台App离开交互状态。正常安装不查询前台App、不发送Home、不枚举或主动kill设备进程；`.ipa`和`.app`共用同一选项，不增加Developer Support依赖。只有backend `Status=Complete`才返回 `bundleID + disposition=installed`。remote staging file、AFC、InstallationProxy和Lockdown lease必须在terminal前best-effort清理；不删除或改写host源IPA/App，不自动launch，不rollback已提交安装。Install request提交前的service/upload失败返回`installFailed/notCommitted`；提交后明确backend拒绝返回`installFailed/committed`；提交后transport loss或30分钟absolute deadline耗尽返回`outcomeUnknown/unknown`。Client、Runtime和Helper不得用通用60秒socket/helper等待提前截断该30分钟deadline。
 
 HelperWire `Result` 的允许错误集合必须包含 `invalidIPA`、`installFailed` 和 `outcomeUnknown`。前两者携带符合 `backendStage.v1` 的details；未知结果只使用 `outcomeUnknown` 并携带 `unknownOutcome.v1(reason=commitStateUnknown)`，不得把原始异常、IPA路径或backend自由文本跨进程返回。
 
@@ -576,7 +576,7 @@ Helper 在一个请求内完成全部宏、release-all 和 cleanup barrier。第
 
 ```text
 home        page=0x0C code=0x40 hold=50 ms
-lock        page=0x0C code=0x30 hold=500 ms
+lock        page=0x0C code=0x30 hold=50 ms
 volume-up   page=0x0C code=0xE9 hold=50 ms
 volume-down page=0x0C code=0xEA hold=50 ms
 mute        page=0x0C code=0xE2 hold=50 ms
