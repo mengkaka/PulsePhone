@@ -66,7 +66,7 @@
 | `OBS-039` | iOS 26.6 安装签名测试 IPA 在 AFC staging 初始化阶段失败 | Medium | `resolved` | `e7ef4ac`修复AFC状态4/8与0/16；build 7缺目录及已有目录安装/卸载真机通过 |
 | `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 0.2.4生产包已全局交付，完整Gate与iOS26入口通过；iOS18离线补验见DV-018 |
 | `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
-| `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `investigating` | 0.2.4 (2) 候选已通过双 Helper 回归和本地 Gate，待异摘要无绕过真机验收 |
+| `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `resolved` | 2026-12-23 双 Helper 通道隔离已修复，owner 接受现有验证并免除额外真机复验 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1668,11 +1668,6 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-043：dev Catalog 未绑定到镜像 Helper
 
-- 状态：`investigating`；High；2026-12-23。合同：PRD Developer Support、TRD 03 §15.2.1、§15.3、§17.3，TRD 05 Helper 资产边界。DV-018～020 不覆盖此问题。
-- 证据：0.2.4 (1) / iOS 27.3.1 (24C101)，`build/observations/ddi-xcode-27.3-acceptance-20261223/` 的 10～16、21～25。无挂载时取得 dev 2026-12-23.1 及资产后报 `developerSupportUnavailable/startingDeviceServices`；临时替换 release 目录中的 catalog 后挂载及服务通过，已恢复。此绕过不是修复证据。
-- 根因：`24a36f4` 仅在 Swift 分离 `Catalog-dev`，两个 Go Helper 仍固定读 `Catalog`；CoreDevice 未分类的本地校验错误落入服务启动兜底。classic 同类缺陷由源码确认，未宣称真机复现。
-- 计划及关闭要求：先固定启动合同，再贯通两条 Helper 路径和错误投影；验证异内容双通道、缺失/篡改、并发刷新、重启、真实进程及完整 Gate。0.2.4 (2) packaged 真机无复制、无已挂载复用，分别验证 release、不同摘要的 dev、恢复 release，保留下载、挂载、服务及清理证据。相同远端内容不证明隔离。
-- 2026-12-23 合同 `37c5220`；基线 Go 两条 Helper 路径通过。初轮回归发现旧 fixture 将未连接设备优先于 classic mount 的无效引用；明确先校验带资产请求，不改变独立 query/probe。版本按 owner 改为 0.2.4 (2)，TRD 08 `package-app` 约定的配置下限保持 1，独立打包保留 build 2，不改原 0.2.5 构建状态。
-- 2026-12-23 合同补充 `7526c4c`。Runtime 将同一配置的封闭 channel 传给两个 Helper 的每次启动；不传目录、不跨通道兜底，校验失败投影为 `developerImageIntegrityFailed/validating`。`build/observations/obs043-20261223/` 下 `go.log`、`race.log` 和 `swift-4.log` 通过：两条模拟设备挂载链在 release 或仅 dev 存在时通过；Swift 启动真实 Go 进程，异摘要、重启、原子替换旧 pin、缺失和跨通道软链接验证通过。正向使用合成目标，仅证明通过本地校验到达设备查找，不是实体挂载。
-- 2026-12-23 实现 `ce7dff4`，版本及 clean candidate `ecba544`。独立 `Scripts/package-app` 生成 0.2.4 (2) developmentAssembly（ad hoc），candidate input SHA-256 `d57b7562d22ba55a1714cb6399dd53cbf1620ebad1d8dd097c38e8706b1803c6`。`build/observations/obs043-20261223/` 中 `package.json` 指向 `build/evidence/obs043-build2/` 的输入；`staging/PulsePhone.app` 与输入的内容清单一致。CLI/Info.plist 版本、签名完整性、两个打包 Helper 的参数检查、44 个 CLI 变体及独立 packaged Runtime health 通过（`codesign.log`、`packaged-flags.json`、`packaged-matrix.log`、`packaged-health.log`）。`check-candidate.log`：`make check` 通过，Swift 1105 通过、5 跳过，其中 health 已单独补过，4 项实体 opt-in 未执行。Gate 自行生成的后续测试包不替代 build 2；主工作区保留 0.2.5 的历史构建状态，不允许回退。
-- 下一动作：待 dev 与 release 存在不同摘要并可在真机验收时，使用含本修复的 0.2.4 (2) 包按上面关闭要求完成 release → dev → release；DDI 远端目前均为 `79471c8`，不得将相同目录内容、先前绕过或本地测试计为修复后真机通过。
+- 状态：`resolved`（2026-12-23）。`24a36f4` 将 Swift dev 目录分离为 `Catalog-dev/`，但两个 Go Helper 仍读 `Catalog/`，导致 0.2.4 (1) 在 iOS 27.3.1 (24C101) 上误报服务启动失败。合同 `37c5220`、`7526c4c`，修复 `ce7dff4`：Runtime 启动及重启两个 Helper 时均绑定同一通道，禁止跨通道回退，校验错误返回 `developerImageIntegrityFailed/validating`。
+- 验证：0.2.4 (2) 候选 `ecba544` 通过真实双 Helper 异摘要、重启、快照替换、目录缺失与软链接回归，44 个 CLI 变体及 packaged Runtime health 通过。合并后 `0c8ad17` 的 `make build`、`make check` 通过（Swift 1106 通过、4 项实体 opt-in 跳过）。证据：`build/observations/obs043-20261223/` 下的 `swift-4.log`、`packaged-matrix.log`、`main-gate/summary.json`。
+- 关闭依据：owner 明确接受上述结果，取消额外的 release → dev → release 异摘要真机挂载复验要求。该场景未执行，未将旧版临时复制目录后的挂载计为修复验证。
