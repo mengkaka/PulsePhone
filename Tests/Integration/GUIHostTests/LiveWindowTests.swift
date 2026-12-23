@@ -153,6 +153,38 @@ final class LiveWindowTests: XCTestCase {
         }
     }
 
+    func testPanelChangesKeepVideoAspectAndRequireMatchingInteractionGeometry() throws {
+        let cover = try LiveSamplePresentationFormat(sourceEpoch: 4, width: 1398, height: 2034)
+        let inner = try LiveSamplePresentationFormat(
+            sourceEpoch: 4, width: 2034, height: 1432, formatRevision: 2
+        )
+        let outerGeometry = try geometry(connectionEpoch: 7, revision: 1, width: 1398, height: 2034)
+        let innerGeometry = try DisplayGeometryDTO(
+            connectionEpoch: 7, geometryRevision: 2, logicalHeight: 1878,
+            logicalWidth: 2670, orientation: .landscapeRight
+        )
+        for geometryFirst in [true, false] {
+            var model = try makeModel()
+            try model.setControlAvailable(connectionEpoch: 7)
+            try model.updateRuntimeGeometry(outerGeometry)
+            try model.updateSamplePresentation(cover)
+            XCTAssertTrue(model.coordinateInputEnabled)
+            if geometryFirst {
+                try model.updateRuntimeGeometry(innerGeometry)
+                XCTAssertFalse(model.coordinateInputEnabled)
+                XCTAssertEqual(model.reservation.contentAspectRatio, cover.dimensions)
+            }
+            let change = try model.updateSamplePresentation(inner)
+            XCTAssertTrue(change.requiresInteractionCancellation)
+            XCTAssertEqual(model.coordinateInputEnabled, geometryFirst)
+            if !geometryFirst { try model.updateRuntimeGeometry(innerGeometry) }
+            XCTAssertEqual(model.reservation.contentAspectRatio, inner.dimensions)
+            XCTAssertEqual(model.runtimeGeometry, innerGeometry)
+            XCTAssertTrue(model.coordinateInputEnabled)
+            XCTAssertThrowsError(try model.updateRuntimeGeometry(outerGeometry))
+        }
+    }
+
     func testGeometryLossFallsBackToCaptureFormat() throws {
         var model = try makeModel()
         try model.updateCaptureActiveFormat(LiveCaptureActiveFormat(

@@ -6415,6 +6415,25 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         }
         XCTAssertEqual(button["outcome"]?.stringValue, "succeeded")
 
+        // The last drift left a stale geometry. A targeted plan must refresh it
+        // before analysis and must not treat a first-attempt CoreDevice as fallback.
+        let stale = try coordinator.commandAdmissionSnapshot()
+        let targeted = try XCTUnwrap(ProductionScreenshotProviderPlan(
+            preferredProvider: "coreDevice", attemptOrder: ["coreDevice"]
+        ))
+        try coordinator.recordScreenshotProviderPlan(targeted, connectionEpoch: stale.connectionEpoch)
+        guard case .succeeded(let panel) = try execute(format: "json") else {
+            return XCTFail("targeted capture should succeed without a fallback")
+        }
+        let panelCapture = try XCTUnwrap(panel["capture"]?.objectValue)
+        XCTAssertEqual(panelCapture["provider"]?.stringValue, "coreDevice")
+        XCTAssertEqual(panelCapture["attempts"]?.arrayValue?.count, 1)
+        XCTAssertNil(panelCapture["fallbackReason"]?.objectValue)
+        let refreshed = try coordinator.commandAdmissionSnapshot()
+        XCTAssertEqual(refreshed.geometry?.logicalWidth, 2532)
+        XCTAssertGreaterThan(refreshed.geometryRevision, stale.geometryRevision)
+        try coordinator.recordScreenshotProviderPlan(.compatibilityDefault, connectionEpoch: stale.connectionEpoch)
+
         context.enableCoreDeviceScreenshotFallback()
         guard case .succeeded(let coreDevice) = try execute(format: "json") else {
             return XCTFail("CoreDevice fallback must publish the captured snapshot")
@@ -6442,7 +6461,7 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         )
         XCTAssertEqual(
             try coreDevice["snapshotGeneration"]?.numberValue?.requireUInt64(),
-            7
+            8
         )
         XCTAssertNil(
             context.executor.diagnosticSnapshot().activeExecutorGeneration,
@@ -6481,7 +6500,7 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         )
         XCTAssertEqual(
             try axAudit["snapshotGeneration"]?.numberValue?.requireUInt64(),
-            8
+            9
         )
         XCTAssertNil(
             context.executor.diagnosticSnapshot().activeExecutorGeneration
@@ -10832,11 +10851,15 @@ private final class CoreDeviceExecutorTestContext: @unchecked Sendable {
               request_line, "reservationPath", reservation_path,
               sizeof(reservation_path)
             )) return;
+        const int targeted = strstr(
+          request_line, "\"captureProviderOrder\":[\"coreDevice\"]"
+        ) != NULL;
+        const char *first_provider = targeted ? "coreDevice" : "dvt";
         if (strstr(request_line, "\"commandID\":\"element.snapshot\"") != NULL &&
             strstr(
               request_line,
               "\"captureProviderOrder\":[\"dvt\",\"coreDevice\",\"axAudit\"]"
-            ) == NULL) return;
+            ) == NULL && !targeted) return;
         const unsigned char png[] = {
           0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00,
           0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
@@ -10919,17 +10942,17 @@ private final class CoreDeviceExecutorTestContext: @unchecked Sendable {
             "\"result\":{\"commitState\":\"notCommitted\","
             "\"outcome\":\"succeeded\",\"value\":{"
             "\"_pulsephoneCaptureAttempts\":["
-            "{\"errorCode\":null,\"provider\":\"dvt\","
+            "{\"errorCode\":null,\"provider\":\"%s\","
             "\"stage\":null,\"status\":\"succeeded\",\"timings\":{"
             "\"captureMicroseconds\":11,\"queueWaitMicroseconds\":2,"
             "\"serviceCloseMicroseconds\":0,\"serviceOpenMicroseconds\":5,"
             "\"totalMicroseconds\":19}}],\"artifactID\":\"%s\","
-            "\"byteCount\":%zu,\"captureProvider\":\"dvt\","
+            "\"byteCount\":%zu,\"captureProvider\":\"%s\","
             "\"format\":\"png\"}}},"
             "\"requestID\":\"%s\",\"runtimeEpoch\":%llu,"
             "\"schemaVersion\":1,\"type\":\"Result\"}\n",
-            executor_generation, message_id, artifact_id, sizeof(png),
-            request_id, runtime_epoch
+            executor_generation, message_id, first_provider, artifact_id, sizeof(png),
+            first_provider, request_id, runtime_epoch
           );
         }
       } else if (strstr(request_line, "legacy.screenshotr") != NULL) {
