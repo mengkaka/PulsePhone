@@ -129,6 +129,7 @@ struct ProductionScreenshotProviderPlan: Equatable, Sendable {
     init?(preferredProvider: String, attemptOrder: [String]) {
         switch (preferredProvider, attemptOrder) {
         case ("dvt", ["dvt", "coreDevice", "axAudit"]),
+             ("coreDevice", ["coreDevice"]),
              ("coreDevice", ["coreDevice", "axAudit"]),
              ("axAudit", ["axAudit"]),
              ("unavailable", []):

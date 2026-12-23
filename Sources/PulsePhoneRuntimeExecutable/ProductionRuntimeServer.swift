@@ -1829,8 +1829,22 @@ public struct ProductionRuntimeOperationBackend: Sendable {
                         guard let device = snapshot.device else {
                             return .failed(code: "deviceDisconnected")
                         }
-            let geometrySnapshot =
-              snapshot.geometry == nil
+                        let providerPlan: ProductionScreenshotProviderPlan?
+                        if routeID == ScreenshotRoute.modernCoreDevice.rawValue {
+                            guard let plan = coordinator.screenshotProviderPlan(
+                                connectionEpoch: snapshot.connectionEpoch
+                            ) else {
+                                return .failed(code: "capabilityPreparing")
+                            }
+                            guard !plan.attemptOrder.isEmpty else {
+                                return .failed(code: "developerServicesUnavailable")
+                            }
+                            providerPlan = plan
+                        } else {
+                            providerPlan = nil
+                        }
+                        let targetedDisplay = providerPlan?.attemptOrder == ["coreDevice"]
+                        let geometrySnapshot = (snapshot.geometry == nil || targetedDisplay)
                             ? try synchronizeCoordinateGeometry(
                                 coordinator: coordinator,
                                 helperExecutor: helperExecutor,
@@ -1860,20 +1874,6 @@ public struct ProductionRuntimeOperationBackend: Sendable {
               routeID
                             == ScreenshotRoute.legacyScreenshotR.rawValue
                             ? directHelperExecutor : helperExecutor
-                        let providerPlan: ProductionScreenshotProviderPlan?
-                        if routeID == ScreenshotRoute.modernCoreDevice.rawValue {
-                            guard let plan = coordinator.screenshotProviderPlan(
-                                connectionEpoch: authority.connectionEpoch
-                            ) else {
-                                return .failed(code: "capabilityPreparing")
-                            }
-                            guard !plan.attemptOrder.isEmpty else {
-                                return .failed(code: "developerServicesUnavailable")
-                            }
-                            providerPlan = plan
-                        } else {
-                            providerPlan = nil
-                        }
                         let captureRequestID = CanonicalUUID(value: UUID())
                         let captureKey = ProductionElementDeviceCaptureKey(
                             geometry: geometry,
@@ -1905,6 +1905,14 @@ public struct ProductionRuntimeOperationBackend: Sendable {
                                     screenshotStore: screenshotStore,
                                     cancellation: producerCancellation
                                 )
+                                if targetedDisplay {
+                                    _ = try synchronizeCoordinateGeometry(
+                                        coordinator: coordinator,
+                                        helperExecutor: helperExecutor,
+                                        device: device,
+                                        snapshot: geometrySnapshot
+                                    )
+                                }
                                 try requireCurrentElementAuthority(
                                     coordinator: coordinator,
                                     authority: authority,

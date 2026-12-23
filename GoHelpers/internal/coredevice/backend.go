@@ -192,6 +192,7 @@ type Backend struct {
 	openAXAuditScreenshot      screenshotProviderFactory
 	openPasteboardService      func(time.Time) (*CoreDeviceService, error)
 	openScreenshotService      func(deadline time.Time) (screenshotCaptureService, error)
+	captureInventory           func(time.Time) ([]map[string]any, error)
 	openDisplayGeometryService func(deadline time.Time) (*CoreDeviceService, error)
 	invokeDisplayGeometry      func(*CoreDeviceService, time.Time) (map[string]any, error)
 	sendIndigoDigitizer        func(*CoreDeviceService, uint16, uint16, uint64, uint64) error
@@ -265,6 +266,7 @@ func newBackendForRuntime(runtimeEpoch, executorGeneration uint64, rawUDID strin
 	backend.screenshotGate = make(chan struct{}, 1)
 	backend.screenshotGate <- struct{}{}
 	backend.openScreenshotService = backend.openEphemeralScreenshotService
+	backend.captureInventory = backend.readBuiltInDisplays
 	return backend, nil
 }
 
@@ -356,6 +358,15 @@ func (backend *Backend) Warm(deadline time.Time) (map[string]any, error) {
 
 func (backend *Backend) probeScreenshotProviders(operationDeadline time.Time) (string, []string) {
 	providers := []string{"dvt", "coreDevice", "axAudit"}
+	if backend.captureInventory != nil {
+		panels, err := backend.captureInventory(boundedScreenshotDeadline(operationDeadline, screenshotProviderProbeTimeout))
+		if err != nil {
+			return "unavailable", []string{}
+		}
+		if len(panels) > 1 {
+			providers = []string{"coreDevice"}
+		}
+	}
 	for index, provider := range providers {
 		deadline := boundedScreenshotDeadline(operationDeadline, screenshotProviderProbeTimeout)
 		if deadline.IsZero() || time.Until(deadline) <= 0 {
@@ -1092,7 +1103,7 @@ func (backend *Backend) launch(payload map[string]any, deadline time.Time) (map[
 	return map[string]any{"bundleID": bundleID, "disposition": "launchRequested", "resolvedRouteID": "coredevice.appLaunch"}, nil
 }
 
-func (backend *Backend) displayGeometry(deadline time.Time) (map[string]any, error) {
+func (backend *Backend) readDisplayInfo(deadline time.Time) (map[string]any, error) {
 	traceDisplayGeometry("serviceAcquireStart")
 	service, err := backend.displayGeometryService(deadline)
 	if err != nil {
@@ -1125,6 +1136,22 @@ func (backend *Backend) displayGeometry(deadline time.Time) (map[string]any, err
 		}
 	}
 	traceDisplayGeometry("invokeComplete")
+	return response, nil
+}
+
+func (backend *Backend) readBuiltInDisplays(deadline time.Time) ([]map[string]any, error) {
+	response, err := backend.readDisplayInfo(deadline)
+	if err != nil {
+		return nil, err
+	}
+	return builtInDisplays(response)
+}
+
+func (backend *Backend) displayGeometry(deadline time.Time) (map[string]any, error) {
+	response, err := backend.readDisplayInfo(deadline)
+	if err != nil {
+		return nil, err
+	}
 	result, err := displayGeometryResult(response)
 	if err != nil {
 		return nil, &ProductError{Code: "backendFailed", Stage: "displayGeometry"}
@@ -1140,23 +1167,18 @@ func traceDisplayGeometry(stage string) {
 }
 
 func displayGeometryResult(response map[string]any) (map[string]any, error) {
-	displays, ok := response["displays"].([]any)
-	if !ok {
-		return nil, errors.New("invalid display inventory")
+	panels, err := builtInDisplays(response)
+	if err != nil {
+		return nil, err
 	}
-	var primary map[string]any
-	for _, value := range displays {
-		item, ok := value.(map[string]any)
-		if ok && item["primary"] == true && item["external"] == false {
-			if primary != nil {
-				return nil, errors.New("ambiguous primary display")
-			}
-			primary = item
-		}
+	panel, err := activeDisplay(panels)
+	if err != nil {
+		return nil, err
 	}
-	if primary == nil {
-		return nil, errors.New("primary display unavailable")
-	}
+	return projectDisplay(panel)
+}
+
+func projectDisplay(primary map[string]any) (map[string]any, error) {
 	native, ok := primary["nativeSize"].([]any)
 	if !ok || len(native) != 2 {
 		return nil, errors.New("invalid primary display size")
@@ -1614,7 +1636,12 @@ func (backend *Backend) screenshotWithContext(ctx context.Context, payload map[s
 		attemptStarted := time.Now()
 		attemptDeadline := screenshotAttemptDeadline(provider, deadline)
 		attemptContext, cancelAttempt := context.WithDeadline(ctx, attemptDeadline)
-		capture := backend.captureScreenshotProviderWithContext(attemptContext, provider, attemptDeadline)
+		var capture screenshotCapture
+		if provider == "coreDevice" && len(providers) == 1 && payload["captureProviderOrder"] != nil && backend.captureInventory != nil {
+			capture = backend.capturePanelScreenshot(attemptContext, attemptDeadline)
+		} else {
+			capture = backend.captureScreenshotProviderWithContext(attemptContext, provider, attemptDeadline)
+		}
 		cancelAttempt()
 		attemptTiming := screenshotTiming(attemptStarted, queueWaitStarted, captureAdmitted, time.Now(), capture.timing)
 		if capture.capture != nil {
@@ -1868,7 +1895,7 @@ func screenshotContext(deadline time.Time) (context.Context, context.CancelFunc)
 func (backend *Backend) captureScreenshotProviderWithContext(ctx context.Context, provider string, deadline time.Time) screenshotCapture {
 	switch provider {
 	case "coreDevice":
-		return backend.captureCoreDeviceScreenshotWithContext(ctx, deadline)
+		return backend.captureCoreDeviceScreenshotWithContext(ctx, deadline, nil)
 	case "dvt":
 		return backend.capturePersistentScreenshotProviderWithContext(ctx, "dvt", deadline)
 	case "axAudit":
@@ -1878,7 +1905,26 @@ func (backend *Backend) captureScreenshotProviderWithContext(ctx context.Context
 	}
 }
 
-func (backend *Backend) captureCoreDeviceScreenshotWithContext(ctx context.Context, deadline time.Time) screenshotCapture {
+func (backend *Backend) capturePanelScreenshot(ctx context.Context, deadline time.Time) screenshotCapture {
+	target, err := backend.currentCaptureDisplay(deadline)
+	if err != nil {
+		return screenshotCapture{capture: err, stage: "screenshotCaptureOrValidate"}
+	}
+	if ctx.Err() != nil {
+		return screenshotCapture{capture: ctx.Err(), stage: "screenshotCaptureOrValidate"}
+	}
+	result := backend.captureCoreDeviceScreenshotWithContext(ctx, deadline, target.id)
+	if result.capture != nil || ctx.Err() != nil {
+		return result
+	}
+	after, err := backend.currentCaptureDisplay(deadline)
+	if err != nil || after != target {
+		return screenshotCapture{capture: errors.New("active display changed"), stage: "screenshotCaptureOrValidate", timing: result.timing}
+	}
+	return result
+}
+
+func (backend *Backend) captureCoreDeviceScreenshotWithContext(ctx context.Context, deadline time.Time, displayID any) screenshotCapture {
 	openService := backend.openScreenshotService
 	if openService == nil {
 		return screenshotCapture{stage: "screenshotServiceOpen", capture: errors.New("CoreDevice screenshot service unavailable")}
@@ -1898,7 +1944,7 @@ func (backend *Backend) captureCoreDeviceScreenshotWithContext(ctx context.Conte
 		}
 	}()
 	captureStarted := time.Now()
-	response, err := invokeScreenshotCaptureService(ctx, service, deadline)
+	response, err := invokeScreenshotCaptureService(ctx, service, deadline, displayID)
 	timing.capture = time.Since(captureStarted)
 	closeDuration, closeErr := closer.closeWithin(screenshotProviderRetireTimeout)
 	closed = true
@@ -1946,7 +1992,7 @@ func openScreenshotCaptureService(ctx context.Context, deadline time.Time, open 
 	}
 }
 
-func invokeScreenshotCaptureService(ctx context.Context, service screenshotCaptureService, deadline time.Time) (map[string]any, error) {
+func invokeScreenshotCaptureService(ctx context.Context, service screenshotCaptureService, deadline time.Time, displayID any) (map[string]any, error) {
 	type result struct {
 		response map[string]any
 		err      error
@@ -1958,7 +2004,7 @@ func invokeScreenshotCaptureService(ctx context.Context, service screenshotCaptu
 				results <- result{err: &screenshotPanicError{value: panicValue}}
 			}
 		}()
-		response, err := service.InvokeWithDeadline("com.apple.coredevice.feature.capturescreenshot", map[string]any{"displayUniqueID": nil, "requestedFormat": "png"}, "com.apple.coredevice.action.capturescreenshot", deadline)
+		response, err := service.InvokeWithDeadline("com.apple.coredevice.feature.capturescreenshot", map[string]any{"displayUniqueID": displayID, "requestedFormat": "png"}, "com.apple.coredevice.action.capturescreenshot", deadline)
 		results <- result{response: response, err: err}
 	}()
 	select {

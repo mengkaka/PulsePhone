@@ -1406,6 +1406,16 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         XCTAssertEqual(metadata.attempts?.map(\.provider), [.coreDevice, .axAudit])
     }
 
+    func testActivePanelPlanAcceptsOnlyTargetedCoreDeviceCapture() throws {
+        let plan = try XCTUnwrap(ProductionScreenshotProviderPlan(
+            preferredProvider: "coreDevice", attemptOrder: ["coreDevice"]
+        ))
+        XCTAssertEqual(plan.identifier, "coreDevice")
+        XCTAssertNil(ProductionScreenshotProviderPlan(
+            preferredProvider: "dvt", attemptOrder: plan.attemptOrder
+        ))
+    }
+
     func testScreenshotProviderPlanClearsAcrossConnectionEpoch() throws {
         let target = try CanonicalUDID(canonicalString: "M2031-SCREENSHOT-PLAN-EPOCH")
         let catalog = try ExecutionProfileCatalog.load(repositoryRoot: repositoryRoot())
