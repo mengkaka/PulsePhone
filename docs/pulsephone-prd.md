@@ -111,7 +111,7 @@ CLI
 - 不提供会为发现元素而滚动页面、移动 Accessibility focus、发送 HID 或显示检查高亮层的 element 路径。
 - 第一阶段不提供 `element find/get/click`，也不推测 identifier、enabled、selected 或 hittable。
 - 不支持 Wi-Fi lockdown、无线控制或无线视频。
-- 不支持 iPad、iPod touch 或其他 device class。
+- 不支持 iPod touch 或 iPhone/iPad 之外的 device class。iPad 只进入 `targetCompatibility`：可以用显式 `--udid` 作为目标，但不进入默认选择，也没有任何 `actuallyVerified` 或 `releasedCapability` 声明（见 6.3）。
 - 不承诺 Intel Mac、Universal binary 或 macOS 13 以下。
 - 不承诺未形成精确真机证据的宽泛 iOS 版本能力。
 - 不提供图形化设备选择页或 `live --debug-device-picker`。
@@ -194,13 +194,18 @@ PulsePhone.app 可以位于 `/Applications`、用户目录或包含空格的目�
 
 ### 6.3 设备类型
 
-第一阶段支持列表固定为：
+第一阶段默认目标与已验证范围固定为 iPhone。iPad 只进入目标兼容范围，不进入默认选择，也没有任何验证或发布声明：
 
 ```text
-supportedDeviceClasses = [iPhone]
+supportedDeviceClasses        = [iPhone]          默认选择、actuallyVerified 与 releasedCapability 的唯一 device class
+targetCompatibleDeviceClasses = [iPhone, iPad]    显式 --udid 可以作为目标，按普通 command compatibility 评估
 ```
 
-`devices` 可以列出发现的其他 USB iOS/iPadOS 设备，但必须标记 `supported=false`。默认选择只考虑 iPhone。
+`devices` 列出发现的全部 USB iOS/iPadOS 设备，并以 `deviceClass` 原样报告 `iPhone` 或 `iPad`。结果 schema 没有单独的 `supported` 字段：一台设备是否可以成为默认目标，唯一由 `deviceClass == iPhone` 决定。
+
+默认选择只考虑 iPhone。即使只连接了一台 iPad，省略 `--udid` 仍返回 `noDeviceConnected`，不会静默改投 iPad。显式 `--udid` 可以绑定已连接的 iPad，compatibility evaluator 不再仅因 device class 是 iPad 而返回 `unsupportedDeviceClass`；OS、transport 与 capability 规则与 iPhone 相同。iPod touch 与其他 device class 继续返回 `unsupportedDeviceClass`。
+
+iPad 属于 `targetCompatibility`，不属于 `actuallyVerified`：没有任何 iPad 型号或 iPadOS build 被验证过，iPad 上的每个 Product Action 都是 `notTested`，也不构成“支持 iPad”的声明。恢复条件见 `DEFERRED_VALIDATION.md` 的 `DV-020`。
 
 ### 6.4 iOS 17+
 
@@ -291,6 +296,8 @@ runtime/log diagnostic
 + canonical identity 唯一
 + DeviceClass = iPhone
 ```
+
+iPad 不属于该集合，即使它是唯一连接的设备也不会被默认选中，而是返回 `noDeviceConnected`。显式 `--udid` 可以绑定 iPad，并按普通 command compatibility 评估（见 6.3）。
 
 选择顺序不读取当前命令的系统版本、trust、lock 或 capability。先选中第一台，再校验命令兼容性；第一台不兼容时不得静默改投第二台。
 
@@ -1716,7 +1723,7 @@ GUI pointer 还必须分层记录 AppKit 接受 mouseDown、逻辑 Stream open �
 - 使用 Go 重写 PulsePhone 实际需要的 CoreDevice/Lockdown 协议子集。
 - MCP / Phone Use。
 - pulse 集成和 iOS 16 external driver mode。
-- iPad 支持。
+- iPad 的 `actuallyVerified` 与 `releasedCapability`；当前只有 `targetCompatibility`，全部 Product Action 为 `notTested`（见 6.3、`DV-020`）。
 - 录屏、录制与回放。
 - Codex/Cursor 内嵌体验。
 - 更完整的 App、设备和测试型能力。

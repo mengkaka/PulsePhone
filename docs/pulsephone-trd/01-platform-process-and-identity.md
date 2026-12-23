@@ -17,11 +17,12 @@ macOS 14+
 Apple Silicon arm64
 USB transport only
 supportedDeviceClasses = [iPhone]
+targetCompatibleDeviceClasses = [iPhone, iPad]
 iOS targetCompatibility = 14.0+
 App Sandbox = off
 ```
 
-暂不支持 Intel、Universal binary、macOS 13 以下、Wi-Fi transport 和 iPad。iOS 14～16 使用 legacy route，iOS 17+ 使用 modern route；具体命令范围由 Command Matrix 和已验证证据共同约束。
+暂不支持 Intel、Universal binary、macOS 13 以下、Wi-Fi transport、iPod touch 和其他 device class。iPad 只在显式 `--udid` 下作为目标兼容设备：它不进入默认选择，没有任何 `actuallyVerified` 或 `releasedCapability` 声明，全部 Product Action 为 `notTested`。iOS 14～16 使用 legacy route，iOS 17+ 使用 modern route；具体命令范围由 Command Matrix 和已验证证据共同约束。
 
 ### 3.2 App bundle
 
@@ -425,6 +426,19 @@ USB + unique canonical identity + DeviceClass=iPhone
 ```
 
 按 canonical ASCII byte order 选第一台，再做 command compatibility。target selection 与 command capability 分离。
+
+显式 `--udid` 不受 default eligible 约束：它可以绑定 snapshot 内任何 canonical identity 唯一的 USB 设备，包括 `DeviceClass=iPad`。只连接 iPad 时省略 `--udid` 必须 fail closed 为 `noDeviceConnected`，不得把 iPad 提升为默认目标。
+
+Compatibility evaluator 的 device class 规则：
+
+```text
+planner.compatibility-evaluator.v1 (ruleVersion 2)
+  deviceClass ∈ {iPhone, iPad}  -> 继续 OS / transport 评估
+  deviceClass ∉ {iPhone, iPad}  -> incompatible(unsupportedDeviceClass)
+  facts 缺失                    -> unknown(deviceFactsUnavailable)
+```
+
+evaluator 只判断“能否作为目标”。iPad 通过 evaluator 不表示任何 command 已验证，也不改变 default eligible 集合；iPad 的 command evidence 仍全部为 `notTested`。
 
 ### 7.3 Snapshot 模型
 
