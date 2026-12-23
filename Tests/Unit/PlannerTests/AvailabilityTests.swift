@@ -61,7 +61,7 @@ final class AvailabilityTests: XCTestCase {
   }
 
   func testPlannerContractIdentityDeclaresEvaluatorDeviceClasses() throws {
-    let rule = XCTUnwrap(
+    let rule = try XCTUnwrap(
       PlannerContractVersion.identity().rules.first {
         $0.ruleID == "planner.compatibility-evaluator.v1"
       }
