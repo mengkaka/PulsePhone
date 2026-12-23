@@ -29,12 +29,12 @@
 
 - `PulsePhoneDevice.elementSnapshot(format:)` 是元素能力的公共入口；`json` 只返回结构化树，`png` 同时返回 annotation PNG。调用方可通过 `onProgress` 接收 preparation phase/fraction/group 的安全投影。
 - `PulsePhoneDevice.prepare(onProgress:)` 复用现有 Runtime preparation contract，不启动第二套准备服务。
-- `PulsePhoneSession` 是当前 Live 的最小公共生命周期投影：显式 `attach`、`submit`、`close`；设备目标和 Runtime generation 仍由内部 session 所有权裁决。GUI/CLI 适配层不得从外部 SDK 使用 Wire 或 helper。
+- `PulsePhoneSession` 是当前 Live 的最小公共生命周期投影：显式 `attach`、强类型操作、`close`；设备目标和 Runtime generation 仍由内部 session 所有权裁决。GUI/CLI 适配层不得从外部 SDK 使用 Wire 或 helper。
 
 ## 5. CLI、GUI 与外部消费者
 
 CLI、GUI 和未来 MCP/Agent 只能通过 `PulsePhoneSDK` 的设备执行 facade 进入产品能力。参数解析、CLI 文本/JSON、AppKit 窗口、视频捕获、权限交互仍属于各自适配器；它们不得直接构造 Runtime 请求、启动 Runtime 或调用 Helper。
-- GUI 的连续视频/交互渲染需要产品内部 SPI 的高频会话协议。该 SPI 只能由 `PulsePhoneSDKProductBridge` 在已绑定目标上创建，不能由外部 `import PulsePhoneSDK` 消费者使用；它不是第二套执行路径，也不得在 CLI/GUI 中绕过 bridge 自行构造 RuntimeClient、Wire 或 Helper。
+- GUI 的连续视频/交互渲染需要产品内部 SPI 的高频会话协议。该适配只允许使用 SDK 的 `PulsePhoneSession` 和受限的包内接口，禁止向调用方交付底层会话、通用 request 或 Client 实例，不能由外部 `import PulsePhoneSDK` 消费者使用；它不是第二套执行路径，也不得在 CLI/GUI 中绕过 bridge 自行构造 RuntimeClient、Wire 或 Helper。
 
 SDK 运行时复用已安装 app bundle；开发包路径定位与 packaged app 验证分开记录。SDK 本身不实现 MCP、HTTP 服务、其他语言绑定、自带 Runtime 或新的设备业务。
 
@@ -44,3 +44,9 @@ SDK 运行时复用已安装 app bundle；开发包路径定位与 packaged app 
 - 缺失/伪造 app、错误 bundle ID、缺失或替换 Runtime helper、目标不存在和 incompatible Runtime 均有稳定 fail-closed 负例。
 - CLI/GUI 的同名生产路径与 SDK 使用相同 target safety、Runtime compatibility、timeout/cancellation、generation ownership 和 cleanup 语义。
 - 真机证据必须明确 app 路径、SDK commit、consumer commit、目标 UDID、环境和结果；组件/mock 不能替代生产证据。
+
+
+### 执行边界验收
+
+- 外部 Swift、同步 CLI 和 GUI 共享 `PulsePhoneDevice`、`PulsePhoneSession` 的操作实现。产品包内允许为保持 CLI 兼容读取完整终态、传入关联 ID、已有进度与信号回调，或传入 GUI 专属捕获和交互参数；不允许选择 Wire operation、activation、超时或提交任意请求体。命令白名单、schema、目标、请求构造和生命周期在 SDK 内决定。GUIHost 窗口启动 IPC 不等于设备 IPC。
+- 既有展示、文件写入、状态 DTO、命令目录与参数错误投影允许保留静态依赖；测试专用 transport 仅可注入假响应。结构检查需从产品入口沿包依赖检查绕行，行为测试应覆盖生产 dispatcher → SDK → 注入边界，不以单测模型或 bridge 的存在作为迁移证据。
