@@ -66,6 +66,7 @@
 | `OBS-039` | iOS 26.6 安装签名测试 IPA 在 AFC staging 初始化阶段失败 | Medium | `resolved` | `e7ef4ac`修复AFC状态4/8与0/16；build 7缺目录及已有目录安装/卸载真机通过 |
 | `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 0.2.4生产包已全局交付，完整Gate与iOS26入口通过；iOS18离线补验见DV-018 |
 | `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
+| `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `investigating` | 2026-12-23 真机复现，需统一 Runtime 与两个 Helper 的通道 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1664,3 +1665,11 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 实现checkpoint：Go生产映射与Swift描述均改50ms，其他按键时序不变；Go及Swift映射/异常释放回归同步。Planner Contract升为`planner-contract.v8-20261016`，Catalog projection/hash、当前身份fixture、Client与Runtime冻结身份同步。
 - 生产交付checkpoint：同`OBS-041`的source `d5b0a71`、生产0.2.4 (1)、签名/公证/全局byte identity与完整Gate。全局`button lock`在boya iOS26.6从ENV Probe前台执行，约0.119秒返回acknowledged；截图确认熄屏，Home唤醒后为锁屏页。证据同目录`ios26-before-lock.png`、`ios26-after-lock.png`、`ios26-lockscreen.png`及CLI JSON。
 - 当前下一动作：完成`DV-018`的iOS18 exact生产包补验后关闭本OBS。该设备在最终验收窗口未出现在USB列表，未将此前独立50ms实验替代为本生产包入口通过。
+
+## OBS-043：dev Catalog 未绑定到镜像 Helper
+
+- 状态：`investigating`；High；2026-12-23。合同：PRD Developer Support、TRD 03 §15.2.1、§15.3、§17.3，TRD 05 Helper 资产边界。DV-018～020 不覆盖此问题。
+- 证据：0.2.4 (1) / iOS 27.3.1 (24C101)，`build/observations/ddi-xcode-27.3-acceptance-20261223/` 的 10～16、21～25。无挂载时取得 dev 2026-12-23.1 及资产后报 `developerSupportUnavailable/startingDeviceServices`；临时替换 release 目录中的 catalog 后挂载及服务通过，已恢复。此绕过不是修复证据。
+- 根因：`24a36f4` 仅在 Swift 分离 `Catalog-dev`，两个 Go Helper 仍固定读 `Catalog`；CoreDevice 未分类的本地校验错误落入服务启动兜底。classic 同类缺陷由源码确认，未宣称真机复现。
+- 计划及关闭要求：先固定启动合同，再贯通两条 Helper 路径和错误投影；验证异内容双通道、缺失/篡改、并发刷新、重启、真实进程及完整 Gate。0.2.4 (2) packaged 真机无复制、无已挂载复用，分别验证 release、不同摘要的 dev、恢复 release，保留下载、挂载、服务及清理证据。相同远端内容不证明隔离。
+- 下一动作：实现 Runtime 启动绑定和 Helper 校验错误分类。

@@ -178,6 +178,8 @@ catalog、archive、cache key、日志和请求不得包含 UDID、ECID、pairin
 或设备内容。archive 和解压必须做 hash、固定文件集和路径安全验证；本阶段不新增公开的
 catalog、archive、cache、重试或解压数值配额。
 
+默认 release 使用 `Catalog/`；仅显式 `developerImage.useDevCatalog=true` 的新 Runtime 使用 `Catalog-dev/`，将上述 catalog URL 中的 `/release/` 替换为 `/dev/`。dev 的 archive 前缀允许上述 release 以及对应 dev，release 不接受 dev。各自的 metadata、锁、revision 防回退与 last-known-good 独立；仅按内容寻址的镜像可复用，复用仍须归属本次选中快照。Helper 不读配置、不搜索其他目录；快照在打开前已被替换时安全失败，不使用替代快照。
+
 ### 15.3 两层 single-flight 与 snapshot
 
 设备侧：

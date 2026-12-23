@@ -1097,6 +1097,7 @@ Progress 不显示 URL、绝对路径、UDID、ECID、nonce、ticket、hash 全�
 - PulsePhone 在需要 host asset 的 prepare job 开始时，从 TRD 03 定义的固定 HTTPS owner-controlled remote catalog
   取得并钉住一个已校验 snapshot；该 snapshot 可以随远端维护者发布新 asset/build mapping 扩展支持范围，无需为新增 DDI
   另行发布 PulsePhone。未 mounted/service-ready 且没有任何已校验 catalog snapshot 时，不能从 Xcode 或目录观察自行推断支持范围。
+- 开发者镜像默认使用 release。显式启用 `developerImage.useDevCatalog` 只影响新启动的 Runtime；该 Runtime 的所有镜像 Helper（包括重新启动的实例）使用同一通道。两个通道的目录和离线回退独立，禁止切换通道兜底。镜像引用校验失败不得误报设备服务启动失败。
 - 远端 catalog 是当前权威，但 Runtime job 在 asset selection、下载、TSS、mount 和 service warm 全程只使用其开始时钉住的
   revision 与 canonical hash。刷新只影响后续 job；有效但较旧的远端响应不得覆盖已接受的新 catalog。运行时不枚举远端目录，
   不使用 GitHub Tree/Contents/Search API，也不把远端 catalog 作为 Runtime handshake identity。

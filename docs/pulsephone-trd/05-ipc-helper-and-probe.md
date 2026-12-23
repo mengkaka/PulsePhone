@@ -889,6 +889,8 @@ personalized.image
 personalized.trustCache
 ```
 
+生产 Runtime 在启动 CoreDevice 与 Direct oneshot 时通过内部 `--developer-image-catalog-channel release|dev` 绑定启动时选定的通道，包括后续所有 generation。旧启动方省略时仅取 release；非法或重复值以及 Direct facts 显式设置均拒绝。通道只映射到固定目录，不是 HelperWire 请求字段或任意路径参数。动态资产引用按 TRD 03 §17.3；Helper 校验目录、快照或文件失败返回 `developerImageIntegrityFailed`、`phase=validating`，不泄露路径、摘要，不尝试其他通道。刷新时版本分叉/回滚仍为 `developerImageCatalogMismatch`。跨进程回归必须使用不同摘要并覆盖两个 Helper。
+
 Runtime先以`catalogRevision + catalogEntryID + role`在受控AssetStore中解析并校验；Helper再从预先打开的Application Support root使用anchored relative lookup、regular-file/no-symlink、owner/mode/size/hash校验。Client path、URL、绝对路径、`..`和catalog override一律不进入HelperWire。任一层失败返回`developerImageIntegrityFailed`，不得尝试nearest version。
 
 `requestTSS` 只允许 Helper 在 Runtime policy 下访问固定 Apple host allowlist；payload、ECID、nonce、ticket、完整 URL 和响应体不得进入 ActionLog/普通诊断。TSS timeout、offline、reject 和 malformed response 映射为 TRD 03/07 注册的 Developer Support error，不得静默换源或跳过 personalization。
