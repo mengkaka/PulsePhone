@@ -885,6 +885,8 @@ AppKit content layout固定为`videoCanvas + sourceControls`两个纵向、不�
 
 bound session使用current committed presentation ratio；placeholder使用§27.1.2的fallback authority。window sizing使用`contentHeight = canvasHeight + sourceControlsHeight`并另计AppKit实际titlebar/toolbar chrome，禁止把包含source controls的整个`NSWindow.contentAspectRatio`设为设备比例。
 
+首次创建 Live 时按当前 screen visibleFrame 居中。其后 windowed programmatic reservation 在更新 content minimum 之前读取当前 NSWindow.frame，以 (minX, maxY) 为锚点。对已按比例计算好的新 frame size，在当前显示器 visibleFrame 的全局坐标内逐轴裁限原点，只做必要平移。重试取当前实际位置，不缓存旧显示器坐标，不新增 setFrame；不介入 live resize 或 fullscreen 过渡。回归覆盖双向旋转和换屏、负坐标副屏、边界裁限与重复应用。
+
 用户尚未完成有效windowed resize时，programmatic initial reservation使用`preferredWindowedCanvasShortEdge=375 pt`；portrait与landscape都先固定canvas短边，再以current presentation ratio计算长边，最后加入`sourceControlsHeight`与AppKit实际chrome。Retina `2x`下该短边约为`750 backing pixels`，但reservation、约束和验收只使用AppKit points。该值是screen/minimum约束前的preferred target，不是原始frame硬编码；visible frame不足时按比例缩小，实际不可压缩minimum更大时保留明确owner诊断。当前标准主显示环境且presentation/controls均可用时，portrait canvas/content/frame短边应优先采用约`375 pt`；不得因次要toolbar item保持可见、picker自然宽度或旧`640 pt`长边目标而偏离该值。
 
 source controls fitting width、`NSWindow.contentMinSize`、native titlebar/toolbar布局和AppKit实际采用的content width共同形成`actualMinimumContentWidth`。产品另行冻结`minimumWindowedCanvasShortEdge=320 pt`：portrait的minimum canvas width为`320 pt`，landscape的minimum canvas width为`320 * currentPresentationRatio`，最终effective minimum width取它与`actualMinimumContentWidth`的较大值。`320 pt`是可用性下限，不得替代`375 pt` initial preferred target，也不得被某次adopted width写回；只有visible frame无法容纳时才能在当次screen-bound reservation中同比例降低且不得持久化。toolbar使用compact/icon-only presentation，纯视觉title隐藏但保留accessibility title，次要item允许稳定overflow；不能靠缩小hit target绕过minimum。programmatic reservation流程固定为：
