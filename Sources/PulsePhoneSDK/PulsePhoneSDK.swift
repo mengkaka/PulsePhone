@@ -134,6 +134,11 @@ public enum PulsePhoneElementSnapshotFormat: String, Sendable {
     case png
 }
 
+public enum PulsePhoneRotationDirection: String, Sendable {
+    case left
+    case right
+}
+
 public struct PulsePhoneElementSnapshot: Sendable, Equatable {
     /// The canonical JSON bytes for the element snapshot value.
     public let jsonData: Data
@@ -418,18 +423,24 @@ public struct PulsePhoneDevice: Sendable {
     }
 
     public func launch(bundleID: String, environment: [String: String] = [:]) async throws -> PulsePhoneOperationResult {
-        guard !bundleID.isEmpty else { throw PulsePhoneSDKError.operationFailed(code: "invalidBundleID", message: nil) }
         var arguments = ["bundleID": bundleID]
         if !environment.isEmpty {
             let data = try JSONEncoder().encode(environment)
             arguments["environment"] = String(decoding: data, as: UTF8.self)
         }
-        return try await submit("app.launch", arguments: arguments)
+        let normalized = try normalizedArguments("appLaunch.v1", raw: arguments, failureCode: "invalidLaunchArguments")
+        var canonical: [String: String] = [
+            "bundleID": normalized.string("bundleID") ?? bundleID,
+        ]
+        if let environment = normalized.string("environment") {
+            canonical["environment"] = environment
+        }
+        return try await submit("app.launch", arguments: canonical)
     }
 
     public func install(ipaAt path: String) async throws -> PulsePhoneOperationResult {
-        guard path.hasPrefix("/"), !path.contains("\0") else { throw PulsePhoneSDKError.operationFailed(code: "invalidIPAPath", message: nil) }
-        return try await submit("app.install", arguments: ["ipaPath": path])
+        let normalized = try normalizedArguments("ipaPath.v1", raw: ["ipaPath": path], failureCode: "invalidIPAPath")
+        return try await submit("app.install", arguments: ["ipaPath": normalized.string("ipaPath") ?? path])
     }
 
     public func uninstall(bundleID: String) async throws -> PulsePhoneOperationResult {
@@ -444,23 +455,40 @@ public struct PulsePhoneDevice: Sendable {
     public func mute() async throws -> PulsePhoneOperationResult { try await submit("button.mute") }
 
     public func tap(x: Double, y: Double) async throws -> PulsePhoneOperationResult {
-        try await submit("touch.tap", arguments: ["point": "\(x),\(y)"])
+        let point = try normalizedPoint(x: x, y: y)
+        return try await submit("touch.tap", arguments: ["point": point])
     }
 
     public func swipe(fromX: Double, fromY: Double, toX: Double, toY: Double, durationMilliseconds: UInt64) async throws -> PulsePhoneOperationResult {
-        try await submit("touch.swipe", arguments: ["from": "\(fromX),\(fromY)", "to": "\(toX),\(toY)", "durationMs": String(durationMilliseconds)])
+        let arguments = try normalizedLinearGesture(
+            fromX: fromX, fromY: fromY, toX: toX, toY: toY,
+            durationMilliseconds: durationMilliseconds
+        )
+        return try await submit("touch.swipe", arguments: arguments)
     }
 
     public func drag(fromX: Double, fromY: Double, toX: Double, toY: Double, durationMilliseconds: UInt64) async throws -> PulsePhoneOperationResult {
-        try await submit("touch.drag", arguments: ["from": "\(fromX),\(fromY)", "to": "\(toX),\(toY)", "durationMs": String(durationMilliseconds)])
+        let arguments = try normalizedLinearGesture(
+            fromX: fromX, fromY: fromY, toX: toX, toY: toY,
+            durationMilliseconds: durationMilliseconds
+        )
+        return try await submit("touch.drag", arguments: arguments)
     }
 
+    public func rotate(direction: PulsePhoneRotationDirection) async throws -> PulsePhoneOperationResult {
+        try await submit("device.rotate", arguments: ["direction": direction.rawValue])
+    }
+
+    /// String overload retained for source compatibility; values are validated
+    /// against the same public rotateDirection.v2 contract as the enum overload.
     public func rotate(direction: String) async throws -> PulsePhoneOperationResult {
-        try await submit("device.rotate", arguments: ["direction": direction])
+        let normalized = try normalizedArguments("rotateDirection.v2", raw: ["direction": direction], failureCode: "invalidRotationDirection")
+        return try await submit("device.rotate", arguments: ["direction": normalized.string("direction") ?? direction])
     }
 
     public func type(_ text: String) async throws -> PulsePhoneOperationResult {
-        try await submit("text.type", arguments: ["text": text])
+        let normalized = try normalizedArguments("utf8Text.v1", raw: ["text": text], failureCode: "invalidText")
+        return try await submit("text.type", arguments: ["text": normalized.string("text") ?? text])
     }
 
     public func prepare() async throws -> PulsePhoneOperationResult {
@@ -563,20 +591,81 @@ public struct PulsePhoneDevice: Sendable {
         try Task.checkCancellation()
         do {
             let actionID = CanonicalUUID(value: UUID())
+            let requestID = CanonicalUUID(value: UUID())
+            // screenshot.cli retains the output-path contract at the Runtime
+            // boundary, but the SDK never writes there; bytes stay client-local.
+            let clientLocalOutputPath = FileManager.default.temporaryDirectory
+                .appendingPathComponent("pulsephone-sdk-\(requestID.canonicalString).png")
+                .path
             let response = try client.requestScreenshot(
                 canonicalUDID: canonicalUDID,
                 body: try object([
                     ("actionID", .string(actionID.canonicalString)),
                     ("canonicalUDID", .string(canonicalUDID.rawValue)),
                     ("commandID", .string("screenshot.cli")),
-                    ("normalizedArguments", .object(try object([]))),
+                    ("normalizedArguments", .object(try object([
+                        ("outputPath", .string(clientLocalOutputPath)),
+                    ]))),
                 ]),
                 activation: .ensureRunning,
-                requestID: CanonicalUUID(value: UUID())
+                requestID: requestID
             )
             guard let artifact = response.artifact else { throw PulsePhoneSDKError.operationFailed(code: response.result["error"]?.objectValue?["code"]?.stringValue ?? "missingArtifact", message: nil) }
             return PulsePhoneScreenshot(pngData: Data(artifact.bytes), sha256: StableBytes.sha256Hex(artifact.bytes), source: "device", connectionEpoch: nil, format: "png")
         } catch { throw PulsePhone.map(error) }
+    }
+
+    private func normalizedArguments(
+        _ schemaID: String,
+        raw: [String: String],
+        failureCode: String
+    ) throws -> NormalizedArgumentsV1 {
+        do {
+            return try ArgumentNormalizer.normalize(schemaID: schemaID, raw: raw)
+        } catch {
+            throw PulsePhoneSDKError.operationFailed(code: failureCode, message: nil)
+        }
+    }
+
+    private func normalizedPoint(x: Double, y: Double) throws -> String {
+        let normalized = try normalizedArguments(
+            "normalizedPoint.v1",
+            raw: ["point": "\(x),\(y)"],
+            failureCode: "invalidCoordinate"
+        )
+        guard case .point(let point)? = normalized.values["point"] else {
+            throw PulsePhoneSDKError.protocolViolation
+        }
+        return "\(point.x),\(point.y)"
+    }
+
+    private func normalizedLinearGesture(
+        fromX: Double,
+        fromY: Double,
+        toX: Double,
+        toY: Double,
+        durationMilliseconds: UInt64
+    ) throws -> [String: String] {
+        let normalized = try normalizedArguments(
+            "linearGesture.v1",
+            raw: [
+                "from": "\(fromX),\(fromY)",
+                "to": "\(toX),\(toY)",
+                "durationMs": String(durationMilliseconds),
+            ],
+            failureCode: "invalidGesture"
+        )
+        guard case .point(let from)? = normalized.values["from"],
+              case .point(let to)? = normalized.values["to"],
+              case .uint64(let duration)? = normalized.values["durationMs"]
+        else {
+            throw PulsePhoneSDKError.protocolViolation
+        }
+        return [
+            "from": "\(from.x),\(from.y)",
+            "to": "\(to.x),\(to.y)",
+            "durationMs": String(duration),
+        ]
     }
 
     private func commandValue(_ commandID: String, arguments: [String: String] = [:]) async throws -> RepositoryJSONObject {

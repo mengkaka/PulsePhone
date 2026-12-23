@@ -12,13 +12,13 @@
 
 ## 2. 公共模型
 
-公共接口只暴露业务模型：`PulsePhone`, `PulsePhoneDevice`, `PulsePhoneDeviceInfo`, `PulsePhoneDeviceStatus`, `PulsePhoneScreenshot`, `PulsePhoneAppInfo`, `PulsePhoneOperationResult`, `PulsePhoneProgress` 和 `PulsePhoneError`。初始 SDK 预览曾导出 `PulsePhoneSDKError`，当前仍保留其兼容类型别名；正式合同名称为 `PulsePhoneError`。不得暴露 Runtime Wire、Helper、socket、调度对象、私有回执或 `@testable` 依赖。
+公共接口只暴露业务模型：`PulsePhone`, `PulsePhoneDevice`, `PulsePhoneDeviceInfo`, `PulsePhoneDeviceStatus`, `PulsePhoneScreenshot`, `PulsePhoneAppInfo`, `PulsePhoneOperationResult`, `PulsePhoneProgress`, `PulsePhoneRotationDirection` 和 `PulsePhoneError`。初始 SDK 预览曾导出 `PulsePhoneSDKError`，当前仍保留其兼容类型别名；正式合同名称为 `PulsePhoneError`。不得暴露 Runtime Wire、Helper、socket、调度对象、私有回执或 `@testable` 依赖。
 
 设备由显式 canonical UDID 绑定。`devices()` 只返回安全发现结果；`device(udid:)` 在执行前重新验证目标身份。写操作不得隐式选择任意手机。
 
 ## 3. 结果、超时与取消
 
-- 单次操作返回强类型业务结果；截图返回 PNG bytes、`format`（当前为 `png`）、sha256、source 和 connection epoch 元数据。
+- 单次操作返回强类型业务结果；坐标、线性手势、旋转方向、文本和 IPA 路径在 SDK 边界复用既有 schema 做 canonical normalization，非法输入在发出 Runtime 请求前返回稳定错误码；截图返回 PNG bytes、`format`（当前为 `png`）、sha256、source 和 connection epoch 元数据。
 - 准备和元素快照的进度通过 `prepare(onProgress:)` / `elementSnapshot(format:onProgress:)` 回调投影，不把终端文本作为协议。
 - `elementSnapshot` 返回结构化 canonical JSON、capture digest、像素尺寸和 snapshot generation；请求 `format: .png` 时另外返回受 Runtime 校验的 annotation PNG。SDK 不暴露 Wire、FD 或 Runtime response 类型。
 - 截图的 `connectionEpoch` 是可选元数据：当前 screenshot artifact 只在 Runtime response 的 acknowledgement 或 artifact 中提供可证明值时填充；无法证明时保持 `nil`，不得从本地时间或请求 ID 推断。

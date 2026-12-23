@@ -56,5 +56,7 @@ final class PulsePhoneSDKTests: XCTestCase {
         XCTAssertEqual(PulsePhoneSDKError.protocolViolation.code, "protocolViolation")
         XCTAssertEqual(PulsePhoneSDKError.cancelled(commandID: "element.snapshot").code, "cancelled")
         XCTAssertEqual(PulsePhoneError.invalidAppPath.code, "invalidAppPath")
+        XCTAssertEqual(PulsePhoneRotationDirection.left.rawValue, "left")
+        XCTAssertEqual(PulsePhoneRotationDirection.right.rawValue, "right")
     }
 }

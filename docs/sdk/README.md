@@ -18,7 +18,7 @@ try screenshot.pngData.write(to: outputURL)
 
 `appPath` 必须是真实 `PulsePhone.app` bundle；SDK 会校验 bundle identifier、主 executable、同 bundle 的 `PulsePhoneRuntime` 和 direct helper。缺失、替换、错误 bundle 或不兼容 Runtime 会 fail closed。写操作必须提供明确 canonical UDID，不会自动选择任意手机。
 
-截图结果还公开 `format`（当前固定为 `png`）、`sha256`、`source` 和可选 `connectionEpoch`。取消只停止调用方等待，不把底层设备操作改写成已取消；若 Runtime 已接受或状态无法确定，SDK 抛出 `cancelled`/`outcomeUnknown`，调用方不得重放未知结果。
+坐标、手势、旋转、文本和 IPA 路径会在 SDK 边界先做与产品一致的 canonical normalization。截图结果还公开 `format`（当前固定为 `png`）、`sha256`、`source` 和可选 `connectionEpoch`。取消只停止调用方等待，不把底层设备操作改写成已取消；若 Runtime 已接受或状态无法确定，SDK 抛出 `cancelled`/`outcomeUnknown`，调用方不得重放未知结果。
 
 可运行独立示例位于 `Examples/PulsePhoneSDKDemo`。它只依赖 `PulsePhoneSDK` product；正式真机验收仍需要 owner 指定的已安装 App、目标 iPhone 和权限条件。
 
