@@ -490,7 +490,7 @@ PulsePhone rotate --direction left|right [--udid <UDID>]
 - App Switcher 使用同一设备连接内的 double-Home 序列，不使用自动 edge fallback。
 - Lock 成功只表示完整 press/release 已发送，不保证设备最终保持锁定。
 - `rotate --direction right|left` 每次只表示一次相对 quarter-turn：`right` 为顺时针 90 度，`left` 为逆时针 90 度。不得把参数解释为绝对 `landscapeRight/landscapeLeft` 目标，也不得在一次 Product Action 内循环追加旋转以追逐某个绝对方向。
-- `portraitUpsideDown` 是否可达由 iOS、设备形态和前台 App 的 supported orientations 共同决定。iOS 可以接受、跳过或拒绝该方向；PulsePhone 必须以真实 primary display geometry 为坐标和可见方向 authority，不伪造四方向循环。Rotate response 只能作为本次请求已被 CoreDevice 处理的事实，不能单独证明可见 display 已采用该方向。
+- `portraitUpsideDown` 是否可达由 iOS、设备形态和前台 App 的 supported orientations 共同决定。iOS 可以接受、跳过或拒绝该方向；PulsePhone 必须以真实活动内建屏 geometry 为坐标和可见方向 authority，不伪造四方向循环。Rotate response 只能作为本次请求已被 CoreDevice 处理的事实，不能单独证明可见 display 已采用该方向。
 - CoreDevice rotate response 返回后，PulsePhone 在短、有界窗口内查询 actual display geometry：立即查询一次，未匹配时短延迟后最多再查询两次。若 actual display orientation 与 rotate response 匹配且相对 previous display orientation 发生变化，返回可见旋转 confirmed；否则快速返回当前 actual display orientation、相对 previous 是否变化以及 visible confirmation 状态。坐标输入只能基于 actual display geometry 恢复；未确认可见旋转不得把 response-only orientation 写入 Runtime/GUI 坐标 authority。
 
 ### 8.6 文本与键盘编辑
@@ -898,6 +898,8 @@ normalized:
 visual normalized point 只在 canvas/CLI/overlay 层存在。Runtime 使用 current `connectionEpoch + geometryRevision + logical size + orientation`执行§8.4定义的唯一方向投影；Helper 只接收已经投影到 canonical portrait digitizer space 的 point/edge，不得再次旋转。GUI pointer StreamOpen 必须携带 exact orientation；CLI coordinate action 必须在 admission 前取得同一 current geometry，不能从 capture width/height、设备名称、上一次 GUI 会话或默认 landscape direction 推断。普通 pointer/tap/drag 走 Universal HID `mainTouchscreen`，明确 system edge gesture 才走 Indigo。
 
 geometry revision 改变时必须 cancel 旧 interaction、清除旧 overlay，并使用新 geometry 更新窗口比例和坐标映射。首次geometry使用默认window reservation；用户完成手动缩放后，后续geometry或方向变化保留用户当前canvas长边尺度，只重算另一轴并裁限到current screen visible frame，不无条件跳回默认大小。
+
+多内建屏设备以当前活动内建屏为交互和截图目标，不把默认主屏、外接屏或 AV 像素尺寸当作活动屏。折叠/展开可以在同一连接中改变比例、尺寸和方向；稳定的新比例须由当前设备几何佐证后更新窗口，不要求用户重开 Live。换屏期间取消旧手势并阻止坐标输入，视频与非坐标能力独立。截图和 Element 不得将非活动屏的图像作为成功结果；合法全黑画面不构成失败依据。
 
 GUI coordinate admission必须同时证明current Runtime geometry、current committed sample presentation与current video binding已经收敛。Rotate terminal、capture-ready receipt或StreamOpen accepted geometry只能推进geometry authority，不能单独恢复pointer；任一presentation class不一致、capture重新协商中、video binding revision未采纳或Live model更新失败都必须在`mouseDown`进入逻辑Stream前拒绝并清理旧controller/overlay。不得出现界面显示`Controls awaiting geometry`或明显带黑边失配画面时仍发送实体pointer frame。
 

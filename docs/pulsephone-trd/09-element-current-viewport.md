@@ -95,9 +95,9 @@ channel 可在 generation 内持久复用，并固定调用
 `com.apple.instruments.server.services.screenshot` 的 `takeScreenshot`。同一 helper generation 另持有
 lazy persistent AXAudit USB lockdown/audit session，固定调用 `deviceCaptureScreenshot`，使用已有 pairing
 且禁止自动配对。该 session 的 lifecycle/health 与主机侧 Apple region detector worker 完全独立。
-公开 screenshot CLI/GUI 只使用各自既有 provider，不能请求 DVT/AXAudit fallback 链。
+公开 screenshot 和 Element 的现代设备捕获共用 Runtime 准备阶段的可用 provider 计划。多内建屏仅允许 `coreDevice` 单项计划：在捕获前重新读取活动内建屏并显式传其唯一标识，捕获后复核目标和方向再发布；标识缺失、歧义、换屏或捕获失败不得退回无目标的默认屏。Element 在该计划下重新查询交互几何，不能复用旧面板坐标。单屏保留已有顺序和兼容规则。
 
-Element 的现代 capture 顺序固定由 Runtime 发送 `dvt -> coreDevice -> axAudit`。三次尝试共享同一个
+单屏 Element 的现代 capture 顺序由 Runtime 按可用后缀发送 `dvt -> coreDevice -> axAudit`。三次尝试共享同一个
 per-generation capture lock 和同一个尚未发布的 ArtifactFD reservation：任一 provider 成功立即停止；
 只有在任何 artifact byte 发布前发生 service open、capture 或 response validation failure，才允许尝试
 下一 provider。fallback 成功只写入一次最终 PNG，并在 Result 发送后退休已发生 fatal provider failure
@@ -114,7 +114,7 @@ open、capture、response validation 和 one-shot channel 的必要关闭。各 
 再执行有界 close/cancel；cleanup 不响应时不得无限等待，也不得让迟到结果恢复或复用已污染的 service。
 
 Helper success 必须携带严格有界的 attempt trace。Runtime 只接受
-`dvt`、`dvt -> coreDevice` 或 `dvt -> coreDevice -> axAudit` 的完整前缀，且只允许末项成功；
+当前有序计划的完整前缀（含多内建屏的单次 `coreDevice`），且只允许末项成功；
 实际 provider 必须等于最后成功 attempt。每个 attempt 包含
 `queueWait/serviceOpen/capture/serviceClose/total` 微秒、稳定错误码和归一化失败阶段
 `serviceOpen|captureOrValidate`。字段缺失、额外字段、错序、非末项成功、provider/stage 不匹配或任一

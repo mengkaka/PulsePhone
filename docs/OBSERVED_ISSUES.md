@@ -1680,16 +1680,16 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 - 状态：`investigating`，High，2026-12-23。合同：PRD Live 窗口几何、TRD 06 §27.1.3–4。
 - 复现：正式 0.2.4 (2) `ecba544`，Duo iOS 27.3 (24C69)，外屏 1398×2034 → 展开，sourceEpoch 4 持续收帧，无新 presentation，竖窗上下黑边。重新连接及新建 Live 均采得 2034×1432，画布 533×375 pt。两种 shape 差 0.016716，高于现有 0.015；不能把面板原生尺寸当成视频尺寸。
-- 计划与关闭：保留异常裁切保护；验证稳定换屏双向提交、过渡期取消输入、普通旋转与短暂异常回归、打包后真机不重开窗口往返。下一步：确定新形状佐证和安全门禁合同。
+- 计划与关闭：保留异常裁切保护；验证稳定换屏双向提交、过渡期取消输入、普通旋转与短暂异常回归、打包后真机不重开窗口往返。2026-12-23 `12365d3` 后明确合同；下一步：让连续跨比例候选触发受保护的设备几何确认。
 
 ## OBS-045：内屏视频与交互几何不一致
 
 - 状态：`investigating`，High，2026-12-23。合同：PRD §8.4、TRD 01 §7.3、06 §27.1.4。
 - 同 OBS-044 设备。连接 epoch 2/3/4，独立查询成功仍报告 1398×2034 portrait，展开后 Live 为横向，持续 `Controls awaiting geometry`；非单纯旧缓存。现有 helper 仅认唯一内建 primary。
-- 计划与关闭：核实活动显示、方向和 HID 目标；歧义不猜，验证折叠和展开时的 GUI/CLI 准确落点、换屏旧输入失效及普通单屏回归。下一步：采集只读显示清单。
+- 计划与关闭：核实活动显示、方向和 HID 目标；歧义不猜，验证折叠和展开时的 GUI/CLI 准确落点、换屏旧输入失效及普通单屏回归。2026-12-23 只读 Helper 真机探针：外屏 primary=true/active=false，内屏 primary=false/active=true，rot90，nativeSize 1878×2670。下一步：按唯一 active 选择并验证。
 
 ## OBS-046：展开时截图全黑且 Element 返回空结果
 
 - 状态：`investigating`，High，2026-12-23。合同：PRD screenshot、TRD 06、09 capture。依赖 OBS-045 的显示识别。
-- 同 OBS-044 设备。Live 开关前后 `element.snapshot` 的 DVT 捕获与 CLI PNG 同哈希，2034×1398，全黑、0 元素，degraded=false。19:37 对照目视确认：CLI PNG SHA-256 `5820c1e7780c2ddc4550059584504a511637b1fd7e0d05b1e5fbdf2dd300d9e4` 黑屏，Live 窗口 `993ab77c5e514f2383c7c04a9f2e244db7815e00b1060bf7de31996e3c17cc73` 显示内屏桌面、Touch preparing。临时图已删除。
-- 计划与关闭：核实 provider 与显示选择，不以黑色像素判失败；验证 Live 开/关、内外屏真实截图与 Element 匹配，合法黑图及单屏回归。下一步：分离三条捕获路径取证。
+- 同 OBS-044 设备。Live 开关前后 `element.snapshot` 的 DVT 捕获与 CLI PNG 同哈希，2034×1398，全黑、0 元素，degraded=false。对照目视确认：CLI PNG SHA-256 `5820c1e7780c2ddc4550059584504a511637b1fd7e0d05b1e5fbdf2dd300d9e4` 黑屏，Live 窗口 `993ab77c5e514f2383c7c04a9f2e244db7815e00b1060bf7de31996e3c17cc73` 显示内屏桌面、Touch preparing。临时图已删除。
+- 计划与关闭：核实 provider 与显示选择，不以黑色像素判失败；验证 Live 开/关、内外屏真实截图与 Element 匹配，合法黑图及单屏回归。2026-12-23 只读 Helper 真机探针：DVT、CoreDevice 默认目标及 AXAudit 均全黑，显式内屏 uniqueId 返回 2853×2007 非黑 PNG（`86bdd49f7e07945cf921a9ed2fbea3aa231f32c4492957494e57d0d13dfc1617`），与内屏 bounds 一致。下一步：隔离多屏 provider 计划并复核换屏。

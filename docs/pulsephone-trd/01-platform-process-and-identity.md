@@ -442,6 +442,8 @@ evaluator 只判断“能否作为目标”。iPad 通过 evaluator 不表示任
 
 ### 7.3 Snapshot 模型
 
+CoreDevice 过滤 external 后，单内建屏保持唯一 primary 的兼容行为；多内建屏要求唯一明确 active 的屏，拒绝缺失或冲突状态。primary 不代表正在显示。方向取该屏 currentOrientation，交互尺寸取其 nativeSize 按方向投影；AV 视频和截图可按不同倍率输出，不能替代设备坐标。换屏造成尺寸或方向改变时即使 connectionEpoch 未变也推进 geometryRevision。显示 uniqueId 限 Helper 内本次请求使用，不进入公开结果、日志或持久缓存。
+
 ```text
 DeviceFactsSnapshot
   canonicalUDID、name、product type、device class、iOS version/build、USB transport

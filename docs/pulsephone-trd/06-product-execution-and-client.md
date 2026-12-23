@@ -598,7 +598,7 @@ CLI --direction left    -> one counterclockwise quarter-turn request
 GUI Rotate Right 90°    -> one clockwise quarter-turn request
 ```
 
-每个`device.rotate` Product Action最多向orientation service提交一次relative rotate request。Helper不得循环调用`right`直到`landscapeRight`，也不得循环调用`left`直到`landscapeLeft`。iOS、设备形态和前台App可以接受、跳过或拒绝`portraitUpsideDown`；Runtime以actual primary display geometry作为可见方向和坐标authority。CoreDevice rotate response只能说明本次relative request已被处理，不能单独证明可见display已采用该方向。
+每个`device.rotate` Product Action最多向orientation service提交一次relative rotate request。Helper不得循环调用`right`直到`landscapeRight`，也不得循环调用`left`直到`landscapeLeft`。iOS、设备形态和前台App可以接受、跳过或拒绝`portraitUpsideDown`；Runtime以actual active internal display geometry作为可见方向和坐标authority。CoreDevice rotate response只能说明本次relative request已被处理，不能单独证明可见display已采用该方向。
 
 Rotate response返回后，Helper执行短窗口display-geometry confirmation：立即调用一次`get_display_info()`；若actual display orientation未匹配response orientation，则等待`100 ms`后第二次查询；仍未匹配则等待`150 ms`后第三次查询并结束。实现可用命名常量表达次数和延迟，但不得恢复秒级等待或后台追逐。结果必须包含`requestedDirection`、`rotateResponseOrientation`、`previousDisplayOrientation`、`currentDisplayOrientation`、`displayOrientationChanged`和`visibleOrientationConfirmed`。只有`currentDisplayOrientation == rotateResponseOrientation`且相对previous发生变化时，`visibleOrientationConfirmed`才为true；否则terminal仍返回最新actual display geometry事实，GUI/CLI应表达当前方向与是否变化。response-only orientation不得写入Runtime/GUI geometry authority。
 
@@ -843,9 +843,11 @@ candidate按orientation、dimensions和shape容差归并；conflicting sample重
 
 Reachability通常不改变framebuffer dimensions，因此只作为像素内容变化显示，不触发candidate。临时crop或异常ratio可以在current black canvas中aspect-fit显示；即使持续稳定，也只能在current Runtime geometry佐证相同shape/orientation后提交，否则进入明确的geometry-revalidation状态并保持坐标输入不可用，禁止静默重定义设备shape。
 
+跨比例候选首次出现即隔离旧坐标，连续三帧一致后复用已有 activation 请求新几何；仅在候选仍为当前、同一 session/connection、方向及归一化比例与新查询相符时提交新 formatRevision，沿用下述窗口和交互收敛流程。不放宽 0.015 容差，不根据设备名或固定分辨率推断。候选冲突或退回原格式时撤销旧确认资格；未获确认不得依赖旧几何继续点击。
+
 renderer status failure沿既有flush/recovery路径处理；合法format commit本身不是renderer failure，不得自动flush、restart capture或分配新sourceEpoch。
 
-实体屏幕采集还存在一种独立的persistent outer-format mismatch：primary display actual geometry已经由Rotate terminal或等价权威事件稳定推进到另一orientation class，但identity-valid AV sample在上述400 ms format确认窗口结束后仍维持旧class的outer presentation dimensions，并把新方向framebuffer letterbox到旧外层。该状态不得作为合法format commit，也不得通过aspect-fit长期保留。GUI为每个strictly newer actual geometry revision最多安排一次有界capture reconfiguration；执行前再次核对exact connection、sourceID/sourceEpoch、geometry revision及presentation仍未收敛，若sample已自然提交matching format则取消。reconfiguration只重建当前`AVCaptureSession`的input/output negotiation，保留mapping proof、sourceID/sourceEpoch、frame sequence owner、单调formatRevision、Runtime attachment和post-capture Helper generation；不重新枚举或猜测source，不发送第二个Rotate，不把reconfiguration解释为source reconnect。失败时video可继续显示最后可用帧或明确不可用，但坐标保持fail closed并记录stage/code。
+实体屏幕采集还存在一种独立的persistent outer-format mismatch：active internal display actual geometry已经由Rotate terminal或等价权威事件稳定推进到另一orientation class，但identity-valid AV sample在上述400 ms format确认窗口结束后仍维持旧class的outer presentation dimensions，并把新方向framebuffer letterbox到旧外层。该状态不得作为合法format commit，也不得通过aspect-fit长期保留。GUI为每个strictly newer actual geometry revision最多安排一次有界capture reconfiguration；执行前再次核对exact connection、sourceID/sourceEpoch、geometry revision及presentation仍未收敛，若sample已自然提交matching format则取消。reconfiguration只重建当前`AVCaptureSession`的input/output negotiation，保留mapping proof、sourceID/sourceEpoch、frame sequence owner、单调formatRevision、Runtime attachment和post-capture Helper generation；不重新枚举或猜测source，不发送第二个Rotate，不把reconfiguration解释为source reconnect。失败时video可继续显示最后可用帧或明确不可用，但坐标保持fail closed并记录stage/code。
 
 capture reconfiguration期间旧session callback、deadline与frame继续受当前session/token fence约束；停止/重配必须串行，旧callback不得写入新session。新session至少收到两帧一致sample并提交matching presentation后，才允许按§27.1.4复用同一captureActivationID取得/确认actual geometry并原子恢复video binding与coordinate input。自动化必须覆盖自然宽高交换不触发reconfiguration、persistent mismatch只触发一次、reconfiguration成功后formatRevision继续单调、失败/stop竞态有界、source proof和Runtime/Helper generation不变。
 
@@ -859,7 +861,7 @@ commit new formatRevision
   -> clear optimistic and observed overlay
   -> keep interaction geometry unavailable
   -> reuse current captureActivationID for one idempotent geometry refresh
-  -> Runtime queries primary display and returns actual geometry receipt
+  -> Runtime queries active internal display and returns actual geometry receipt
   -> GUI validates exact connection + logical size/orientation class + monotonic revision
   -> atomically update LiveWindowModel, video binding and interaction view
   -> coordinate input available
