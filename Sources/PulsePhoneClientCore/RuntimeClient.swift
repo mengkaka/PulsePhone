@@ -328,6 +328,14 @@ public struct RuntimeClient: Sendable {
     private let clientBuildID: String
     private let compatibility: RuntimeCompatibilityIdentity
     private let role: RuntimeClientRole
+    private var requestWait: RuntimeRequestWait?
+
+    package func interruptible(_ wait: RuntimeRequestWait) -> Self {
+        var oneShot = self
+        oneShot.requestWait = wait
+        return oneShot
+    }
+
     private var validateInstallation: (@Sendable () throws -> Void)?
 
     public init(
@@ -529,6 +537,8 @@ public struct RuntimeClient: Sendable {
             timeoutSeconds: timeoutSeconds
         )
         defer { _ = Darwin.close(descriptor) }
+        try requestWait?.arm(descriptor)
+        defer { requestWait?.disarm() }
         try writeRequest(
             operation: operation,
             body: body,
@@ -577,6 +587,8 @@ public struct RuntimeClient: Sendable {
             timeoutSeconds: timeoutSeconds
         )
         defer { _ = Darwin.close(descriptor) }
+        try requestWait?.arm(descriptor)
+        defer { requestWait?.disarm() }
         try writeRequest(
             operation: .commandSubmit,
             body: body,

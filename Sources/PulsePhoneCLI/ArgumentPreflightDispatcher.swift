@@ -1816,23 +1816,7 @@ public struct PulsePhoneCLIProcess: Sendable {
         target: CanonicalUDID,
         osVersion: String
     ) -> Bool {
-        let requiredCommands: [String]
-        if let major = UInt64(osVersion.split(separator: ".").first ?? ""), major >= 17 {
-            requiredCommands = ["button.home", "text.key", "screenshot.cli"]
-        } else {
-            requiredCommands = ["app.launch", "screenshot.cli"]
-        }
-        guard let response = try? device(target).control(.availability), response["outcome"]?.stringValue == StandardOutcome.succeeded.rawValue,
-          let commands = response["value"]?.objectValue?["commands"]?.arrayValue
-        else { return false }
-        let states: [String: String] = Dictionary(uniqueKeysWithValues: commands.compactMap { entry in
-            guard let object = entry.objectValue,
-              let commandID = object["commandID"]?.stringValue,
-              let state = object["state"]?.stringValue
-            else { return nil }
-            return (commandID, state)
-        })
-        return requiredCommands.allSatisfy { states[$0] == "enabled" }
+        (try? device(target).servicesReady(osVersion: osVersion)) ?? false
     }
 
     private func developerImageListHuman(

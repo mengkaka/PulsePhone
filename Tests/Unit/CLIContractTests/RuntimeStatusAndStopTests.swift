@@ -233,6 +233,9 @@ final class RuntimeStatusAndStopTests: XCTestCase {
 
     func testStopUsesLiteRetireAndBusyRecoveryWithoutSpawn() throws {
         let target = try CanonicalUDID(canonicalString: "A")
+        let external = RecordingStopBackend(states: [.incompatible])
+        XCTAssertThrowsError(try DeviceRuntimeStop(backend: external).run(canonicalUDID: target, allowRetirement: false))
+        XCTAssertFalse(external.events.contains("request:retireIfIdle"))
         let incompatible = RecordingStopBackend(states: [.incompatible])
         _ = try RuntimeStopCommand(backend: incompatible).run(
             canonicalUDID: target,

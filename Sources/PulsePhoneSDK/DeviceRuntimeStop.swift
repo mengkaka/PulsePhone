@@ -55,7 +55,7 @@ package struct DeviceRuntimeStop: Sendable {
         self.backend = backend
     }
 
-    package func run(canonicalUDID: CanonicalUDID) throws -> RuntimeStopCommandResult {
+    package func run(canonicalUDID: CanonicalUDID, allowRetirement: Bool = true) throws -> RuntimeStopCommandResult {
         try backend.acquireBootstrapLock(canonicalUDID: canonicalUDID)
         defer { backend.releaseBootstrapLock() }
         var state = try backend.recheck(canonicalUDID: canonicalUDID)
@@ -80,7 +80,7 @@ package struct DeviceRuntimeStop: Sendable {
         let kind: RuntimeStopRequestKind
         switch state {
         case .compatible: kind = .stopIfIdle
-        case .incompatible: kind = .retireIfIdle
+        case .incompatible where allowRetirement: kind = .retireIfIdle
         default: throw RuntimeStopCommandError.generationBusy(state)
         }
         guard try backend.requestStop(

@@ -20,6 +20,79 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         }
     }
 
+    func testSDKTerminalClassificationAndTaskCancellation() async throws {
+        let target = try CanonicalUDID(canonicalString: "AAAA")
+        let cases: [(String, String, String, PulsePhoneError)] = [
+            ("failed", "notCommitted", "deviceDisconnected", .notCommitted(code: "deviceDisconnected")),
+            ("failed", "committed", "runtimeFailed", .operationFailed(code: "runtimeFailed", message: nil)),
+            ("partial", "committed", "runtimeFailed", .partial(code: "runtimeFailed", commitState: "committed")),
+            ("cancelled", "unknown", "interrupted", .cancelled(commandID: "button.home")),
+            ("failed", "unknown", "timedOut", .timedOut(commandID: "button.home")),
+            ("outcomeUnknown", "unknown", "outcomeUnknown", .outcomeUnknown(commandID: "button.home", commitState: "unknown")),
+        ]
+        for (outcome, state, code, expected) in cases {
+            let device = PulsePhoneDevice(testTarget: target) { _, _, _, _, _ in
+                try Self.object([("outcome", .string(outcome)), ("commitState", .string(state)),
+                                 ("error", .object(try Self.object([("code", .string(code))])))])
+            }
+            do { _ = try await device.home(); XCTFail("unexpected success") }
+            catch let error as PulsePhoneError { XCTAssertEqual(error, expected) }
+        }
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await PulsePhoneDevice(testTarget: target) { _, _, _, _, _ in
+                XCTFail("cancelled before admission")
+                throw RuntimeClientError.invalidResponse
+            }.home()
+        }
+        do { _ = try await task.value; XCTFail("unexpected success") }
+        catch let error as PulsePhoneError { XCTAssertEqual(error.code, "cancelled") }
+    }
+
+    func testCancellationOwnsOnlyOneWaitAndNeverClosesReusedFD() throws {
+        var pair = [Int32](repeating: -1, count: 2)
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
+        defer { for descriptor in pair { _ = Darwin.close(descriptor) } }
+        let old = RuntimeRequestWait()
+        try old.arm(pair[0])
+        old.disarm()
+        old.interrupt()
+        XCTAssertThrowsError(try old.arm(pair[0]))
+        var byte: UInt8 = 1
+        XCTAssertEqual(send(pair[0], &byte, 1, MSG_NOSIGNAL), 1)
+        XCTAssertEqual(read(pair[1], &byte, 1), 1)
+        let current = RuntimeRequestWait()
+        try current.arm(pair[0])
+        current.interrupt()
+        XCTAssertEqual(recv(pair[1], &byte, 1, MSG_DONTWAIT), 0)
+        XCTAssertNotEqual(fcntl(pair[0], F_GETFD), -1)
+    }
+
+    func testSDKExistingOnlyAndDiagnosticControlPolicies() async throws {
+        let target = try CanonicalUDID(canonicalString: "AAAA")
+        let device = PulsePhoneDevice(testTarget: target) { op, udid, body, activation, _ in
+            XCTAssertEqual(udid, target)
+            XCTAssertEqual(body["canonicalUDID"]?.stringValue, "AAAA")
+            if op == .runtimeRuntimeStatus {
+                XCTAssertEqual(activation, .existingOnly)
+                throw RuntimeClientError.socketUnavailable(errno: ENOENT)
+            }
+            let start = op == .runtimeStartDiagnostics
+            XCTAssertTrue(start || op == .runtimeStopDiagnostics)
+            XCTAssertEqual(activation, start ? .ensureRunning : .existingOnly)
+            return try Self.succeededRuntimeResult(value: [
+                ("diagnosticsSessionID", .string("00000000-0000-4000-8000-000000000001")),
+                ("absolutePath", .string("/tmp/log")), ("completeness", start ? .null : .string("complete")),
+            ])
+        }
+        let status = try await device.runtimeStatus()
+        XCTAssertNil(status)
+        let start = try await device.startRecording(.diagnostics)
+        let end = try await device.stopRecording(.diagnostics)
+        XCTAssertEqual(start.id, end.id)
+        XCTAssertEqual(end.completeness, "complete")
+    }
+
     func testSDKAndProductionDispatcherUseSameDeviceActions() async throws {
         let target = try CanonicalUDID(canonicalString: "AAAA")
         let cases: [(PulsePhoneAction, [String])] = [

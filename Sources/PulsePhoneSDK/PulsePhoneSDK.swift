@@ -13,6 +13,8 @@ public enum PulsePhoneError: Error, Equatable, Sendable, CustomStringConvertible
     case missingDirectHelper
     case deviceNotFound(String)
     case invalidUDID
+    case notCommitted(code: String)
+    case partial(code: String, commitState: String)
     case operationFailed(code: String, message: String?)
     case outcomeUnknown(commandID: String, commitState: String)
     case cancelled(commandID: String)
@@ -33,7 +35,7 @@ public enum PulsePhoneError: Error, Equatable, Sendable, CustomStringConvertible
         case .missingDirectHelper: "missingDirectHelper"
         case .deviceNotFound: "deviceNotFound"
         case .invalidUDID: "invalidUDID"
-        case .operationFailed: "operationFailed"
+        case .notCommitted(let code), .partial(let code, _), .operationFailed(let code, _): code
         case .outcomeUnknown: "outcomeUnknown"
         case .cancelled: "cancelled"
         case .timedOut: "timedOut"
@@ -43,6 +45,16 @@ public enum PulsePhoneError: Error, Equatable, Sendable, CustomStringConvertible
         case .protocolViolation: "protocolViolation"
         case .runtimeUnavailable: "runtimeUnavailable"
         case .internalFailure: "internalFailure"
+        }
+    }
+
+    /// Conservative: a lost response or cancelled wait never authorizes replay.
+    public var runtimeMayContinue: Bool {
+        switch self {
+        case .outcomeUnknown, .cancelled, .timedOut, .transportFailure, .protocolViolation: return true
+        default:
+            let policy = GeneratedStandardErrorRegistry.descriptors.first { $0.code.rawValue == code }?.clientContinuationProjectionPolicy
+            return policy == "runtimeMayContinue" || policy == "runtimeStateUnknown"
         }
     }
 
@@ -56,6 +68,8 @@ public enum PulsePhoneError: Error, Equatable, Sendable, CustomStringConvertible
         case .missingDirectHelper: "PulsePhoneDirectHelper is missing or not executable"
         case .deviceNotFound(let udid): "Device not found: \(udid)"
         case .invalidUDID: "Invalid device UDID"
+        case .notCommitted(let code): "Not committed: \(code)"
+        case .partial(let code, _): "Partial result: \(code)"
         case .operationFailed(let code, let message): message ?? code
         case .outcomeUnknown(let commandID, _): "Outcome unknown for \(commandID)"
         case .cancelled(let commandID): "Cancelled: \(commandID)"
@@ -378,6 +392,17 @@ public struct PulsePhone: Sendable {
             case .invalidProjection(let field): return .internalFailure("invalid device field: \(field)")
             }
         }
+        switch error {
+        case ProductionRuntimeLiveSessionError.operationFailed(let code),
+             LocalDeviceFactsProbeError.remoteFailure(let code), RuntimeBootstrapCoordinatorError.runtimeFailed(let code):
+            return .operationFailed(code: code, message: nil)
+        case LocalDeviceFactsProbeError.workTimeout: return .timedOut(commandID: "device.info")
+        case RuntimeBootstrapCoordinatorError.readinessTimeout: return .timedOut(commandID: "runtime.start")
+        case is RuntimeBootstrapCoordinatorError: return .runtimeUnavailable
+        case RuntimeClientError.transportFailure(let number) where number == EAGAIN || number == EWOULDBLOCK:
+            return .timedOut(commandID: "operation")
+        default: break
+        }
         if let error = error as? RuntimeClientError {
             switch error {
             case .targetMismatch: return .targetMismatch
@@ -442,6 +467,7 @@ public struct PulsePhoneDevice: Sendable {
     let progress: RuntimeClientPreparationProgressHandler?
     package typealias Fixture = @Sendable (RuntimeOperationID, CanonicalUDID, RepositoryJSONObject, RuntimeClientActivation, CanonicalUUID) throws -> RepositoryJSONObject
     let fixture: Fixture?
+    private var wait: RuntimeRequestWait?
 
     fileprivate init(udid: CanonicalUDID, phone: PulsePhone, progress: RuntimeClientPreparationProgressHandler?) {
         self.udid = udid.rawValue
@@ -460,10 +486,34 @@ public struct PulsePhoneDevice: Sendable {
     }
 
     var client: RuntimeClient {
-        get throws { try host.client }
+        get throws {
+            let client = try host.client
+            return wait.map(client.interruptible) ?? client
+        }
     }
 
-    private var host: PulsePhone {
+    // Run blocking SDK requests off the cooperative executor. The interrupt
+    // applies to this connection only, never to another host or session.
+    func waiting<T: Sendable>(_ command: String, _ operation: @escaping @Sendable (Self) throws -> T) async throws -> T {
+        let token = RuntimeRequestWait()
+        return try await withTaskCancellationHandler {
+            try checkCancellation()
+            do {
+                return try await withCheckedThrowingContinuation { continuation in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        var scoped = self
+                        scoped.wait = token
+                        continuation.resume(with: Result { try operation(scoped) })
+                    }
+                }
+            } catch {
+                if Task.isCancelled { throw PulsePhoneError.cancelled(commandID: command) }
+                throw error
+            }
+        } onCancel: { token.interrupt() }
+    }
+
+    var host: PulsePhone {
         get throws {
             guard let phone else { throw PulsePhoneError.runtimeUnavailable }
             return phone
@@ -498,7 +548,7 @@ public struct PulsePhoneDevice: Sendable {
     public func apps() async throws -> [PulsePhoneAppInfo] {
         try checkCancellation()
         do {
-            let response = try perform(DeviceAction(.list))
+            let response = try await waiting("app.list") { try $0.perform(DeviceAction(.list)) }
             _ = try Self.result(response, commandID: "app.list")
             guard let value = response["value"]?.objectValue, case .bool(false)? = value["truncated"],
                   let values = value["apps"]?.arrayValue else { throw PulsePhoneError.protocolViolation }
@@ -517,12 +567,17 @@ public struct PulsePhoneDevice: Sendable {
         let plan: DeviceAction
         do { plan = try action.plan() }
         catch { throw PulsePhoneError.operationFailed(code: "invalidArgument", message: nil) }
-        do { return try Self.result(perform(plan), commandID: plan.kind.rawValue) }
+        do {
+            let response = try await waiting(plan.kind.rawValue) { try $0.perform(plan) }
+            return try Self.result(response, commandID: plan.kind.rawValue)
+        }
         catch { throw Self.submissionError(error, commandID: plan.kind.rawValue) }
     }
 
     static func submissionError(_ error: Error, commandID: String) -> PulsePhoneError {
         switch error {
+        case RuntimeClientError.transportFailure(let number) where number == EAGAIN || number == EWOULDBLOCK:
+            return .timedOut(commandID: commandID)
         case RuntimeClientError.closedBeforeResponse, RuntimeClientError.transportFailure, RuntimeClientError.invalidResponse:
             return .outcomeUnknown(commandID: commandID, commitState: "unknown")
         default: return PulsePhone.map(error)
@@ -568,9 +623,10 @@ public struct PulsePhoneDevice: Sendable {
     ) async throws -> PulsePhoneOperationResult {
         try checkCancellation()
         do {
-            return try Self.result(observing(onProgress).control(.prepare), commandID: "device.prepare")
+            let response = try await observing(onProgress).waiting("device.prepare") { try $0.control(.prepare) }
+            return try Self.result(response, commandID: "device.prepare")
         } catch {
-            throw PulsePhone.map(error)
+            throw Self.submissionError(error, commandID: "device.prepare")
         }
     }
 
@@ -625,7 +681,9 @@ public struct PulsePhoneDevice: Sendable {
             let clientLocalOutputPath = FileManager.default.temporaryDirectory
                 .appendingPathComponent("pulsephone-sdk-\(requestID.canonicalString).png")
                 .path
-            let response = try screenshot(.client(output: clientLocalOutputPath), requestID: requestID, actionID: actionID)
+            let response = try await waiting("screenshot.cli") {
+                try $0.screenshot(.client(output: clientLocalOutputPath), requestID: requestID, actionID: actionID)
+            }
             _ = try Self.result(response.result, commandID: "screenshot.cli")
             guard let artifact = response.artifact else { throw PulsePhoneSDKError.operationFailed(code: response.result["error"]?.objectValue?["code"]?.stringValue ?? "missingArtifact", message: nil) }
             return PulsePhoneScreenshot(pngData: Data(artifact.bytes), sha256: StableBytes.sha256Hex(artifact.bytes), source: "device", connectionEpoch: response.acknowledgement.connectionEpoch, format: "png")
@@ -639,8 +697,14 @@ public struct PulsePhoneDevice: Sendable {
         if outcome == StandardOutcome.outcomeUnknown.rawValue || code == "outcomeUnknown" {
             throw PulsePhoneError.outcomeUnknown(commandID: commandID, commitState: commit)
         }
+        if outcome == StandardOutcome.cancelled.rawValue { throw PulsePhoneError.cancelled(commandID: commandID) }
+        if outcome == StandardOutcome.partial.rawValue {
+            throw PulsePhoneError.partial(code: code ?? "runtimeFailed", commitState: commit)
+        }
         guard outcome == StandardOutcome.succeeded.rawValue else {
+            guard outcome == StandardOutcome.failed.rawValue else { throw PulsePhoneError.protocolViolation }
             if code == "timedOut" { throw PulsePhoneError.timedOut(commandID: commandID) }
+            if commit == "notCommitted" { throw PulsePhoneError.notCommitted(code: code ?? "runtimeFailed") }
             throw PulsePhoneError.operationFailed(code: code ?? "runtimeFailed", message: nil)
         }
         return PulsePhoneOperationResult(commandID: commandID,
