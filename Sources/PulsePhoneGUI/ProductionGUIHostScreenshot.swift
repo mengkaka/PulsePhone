@@ -15,71 +15,20 @@ enum ProductionGUIScreenshotDeviceError: Error, Equatable, Sendable {
     }
 }
 
-final class ProductionGUIScreenshotRootLogger:
-    GUIScreenshotRootLogging,
-    @unchecked Sendable
-{
-    typealias Submit = @Sendable (RepositoryJSONObject) -> Void
-
-    private let clientInstanceID: CanonicalUUID
+final class ProductionGUIScreenshotRootLogger: GUIScreenshotRootLogging, Sendable {
+    typealias Submit = @Sendable (LiveScreenshotAudit) -> Void
     private let submit: Submit
 
-    init(
-        clientInstanceID: CanonicalUUID,
-        submit: @escaping Submit
-    ) {
-        self.clientInstanceID = clientInstanceID
-        self.submit = submit
-    }
+    init(submit: @escaping Submit) { self.submit = submit }
 
     func recordBestEffort(_ event: GUIScreenshotRootEvent) {
-        guard let body = try? body(for: event) else { return }
-        submit(body)
-    }
-
-    private func body(
-        for event: GUIScreenshotRootEvent
-    ) throws -> RepositoryJSONObject {
-        let actionID: CanonicalUUID
-        let target: CanonicalUDID
-        let eventKind: String
-        let payload: RepositoryJSONObject
         switch event {
-        case .begin(let identifier, let canonicalUDID):
-            actionID = identifier
-            target = canonicalUDID
-            eventKind = "action.begin"
-            payload = try object([])
-        case .terminal(let identifier, let canonicalUDID, let outcome):
-            actionID = identifier
-            target = canonicalUDID
-            eventKind = "action.terminal"
-            payload = try object([
-                ("outcome", .string(outcome.rawValue)),
-            ])
+        case .begin(let actionID, let target):
+            submit(LiveScreenshotAudit(actionID: actionID, target: target))
+        case .terminal(let actionID, let target, let outcome):
+            guard let result = LiveScreenshotAudit.Outcome(rawValue: outcome.rawValue) else { return }
+            submit(LiveScreenshotAudit(actionID: actionID, target: target, outcome: result))
         }
-        return try object([
-            ("actionID", .string(actionID.canonicalString)),
-            ("canonicalUDID", .string(target.rawValue)),
-            ("commandID", .string(ScreenshotAction.commandID)),
-            ("eventKind", .string(eventKind)),
-            ("payload", .object(payload)),
-            ("sourceClientInstanceID", .string(
-                clientInstanceID.canonicalString
-            )),
-            ("sourceRole", .string("gui")),
-            ("timestampMonotonicNs", .number(.uint64(
-                SystemMonotonicClock().now().nanoseconds
-            ))),
-        ])
-    }
-
-    private func object(
-        _ members: [(String, RepositoryJSONValue)]
-    ) throws -> RepositoryJSONObject {
-        try RepositoryJSONObject(members: members.map {
-            RepositoryJSONMember(key: $0.0, value: $0.1)
-        })
     }
 }
 

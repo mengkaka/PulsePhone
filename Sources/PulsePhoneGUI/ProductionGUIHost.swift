@@ -3443,10 +3443,8 @@ public final class ProductionGUIHostWindowController:
         let rootActionID = CanonicalUUID(value: UUID())
         let logger: ProductionGUIScreenshotRootLogger?
         if let session = state.runtimeSession {
-            logger = ProductionGUIScreenshotRootLogger(
-                clientInstanceID: session.clientInstanceID
-            ) { [runtimeQueue] body in
-                runtimeQueue.async { try? session.recordLocalAction(body) }
+            logger = ProductionGUIScreenshotRootLogger { [runtimeQueue] event in
+                runtimeQueue.async { try? session.recordScreenshot(event) }
             }
         } else {
             logger = nil

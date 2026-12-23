@@ -1,4 +1,4 @@
-import PulsePhoneSDK
+@testable import PulsePhoneSDK
 import Darwin
 import Dispatch
 import Foundation
@@ -9049,6 +9049,13 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
             value: try Self.object([
               ("disposition", .string("acknowledged"))
                     ]))
+                case .runtimeGetAvailabilitySnapshot:
+                    return .succeeded(value: try Self.object([
+                        ("canonicalUDID", .string(target.rawValue)),
+                        ("connectionEpoch", .number(.uint64(1))),
+                        ("stateRevision", .number(.uint64(1))),
+                        ("geometryRevision", .number(.uint64(9))),
+                    ]))
                 case .streamOpen:
                     let intent = try XCTUnwrap(request.body["intent"]?.objectValue)
                     streamOpens.increment()
@@ -9081,6 +9088,7 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
           return .succeeded(
             value: try Self.object([
                         ("cleanupDisposition", .string("acknowledged")),
+                        ("lastAcceptedSeq", request.body["expectedLastSeq"] ?? .null),
                         ("disposition", .string("closed")),
               (
                 "interactionID",
@@ -9210,7 +9218,24 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         XCTAssertEqual(frames.values.first?.frameKind, "begin")
         _ = try live.closeStream(stream, expectedLastSequence: 0)
         XCTAssertEqual(live.ownedStreamCount, 0)
+        let sdk = PulsePhoneSession(session: live)
+        let state = try sdk.state()
+        let home = try sdk.perform(.home)
+        XCTAssertEqual(home.disposition, "acknowledged")
+        XCTAssertThrowsError(try sdk.withPointer(state: state, logicalWidth: 2532, logicalHeight: 1170,
+            orientation: .landscapeLeft, x: 0.25, y: 0.5) { _ in XCTFail("must reject changed shape") })
+        XCTAssertEqual(live.ownedStreamCount, 0)
+        try sdk.withPointer(state: state, logicalWidth: 1170, logicalHeight: 2532,
+                            orientation: .portrait, x: 0.25, y: 0.5) { move in try move(0.5, 0.6) }
+        try sdk.withKeyboard(state: state) { pressed in try pressed([4, 0xe1]) }
+        XCTAssertEqual(frames.values.suffix(5).map(\.frameKind), ["begin", "move", "end", "pressedSet", "pressedSet"])
+        XCTAssertEqual(frames.values.suffix(5).map(\.sequence), [0, 1, 2, 0, 1])
+        XCTAssertThrowsError(try sdk.withKeyboard(state: state) { pressed in try pressed([0xffff]) })
+        XCTAssertEqual(streamCancels.value, 3)
+        XCTAssertEqual(live.ownedStreamCount, 0)
         XCTAssertTrue(try live.detach().detached)
+        try sdk.close()
+        XCTAssertThrowsError(try sdk.perform(.home))
         try live.close()
         XCTAssertNil(live.currentAttachment)
         XCTAssertNil(errors.error)

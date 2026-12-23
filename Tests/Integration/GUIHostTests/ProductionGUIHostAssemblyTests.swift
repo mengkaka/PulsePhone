@@ -32,10 +32,9 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         let actionID = CanonicalUUID(value: UUID())
         let clientID = CanonicalUUID(value: UUID())
         let bodies = LockedJSONObjectStore()
-        let logger = ProductionGUIScreenshotRootLogger(
-            clientInstanceID: clientID,
-            submit: { bodies.append($0) }
-        )
+        let logger = ProductionGUIScreenshotRootLogger { event in
+            if let body = try? event.body(clientInstanceID: clientID) { bodies.append(body) }
+        }
 
         logger.recordBestEffort(.begin(
             actionID: actionID,
@@ -4271,7 +4270,7 @@ private final class MockGUIHostRuntimeSession:
         throw RuntimeClientError.invalidResponse
     }
 
-    func recordLocalAction(_ body: RepositoryJSONObject) throws {
+    func recordScreenshot(_ event: LiveScreenshotAudit) throws {
         lock.withLock { recordedEvents.append("recordLocalAction") }
     }
 

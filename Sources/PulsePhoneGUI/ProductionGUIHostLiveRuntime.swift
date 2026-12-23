@@ -41,7 +41,7 @@ protocol ProductionGUIHostRuntimeSession: AnyObject, Sendable {
         _ action: LiveAction,
         actionID: CanonicalUUID
     ) throws -> RepositoryJSONObject
-    func recordLocalAction(_ body: RepositoryJSONObject) throws
+    func recordScreenshot(_ event: LiveScreenshotAudit) throws
     func openStream(
         _ input: LiveInput,
         actionID: CanonicalUUID,

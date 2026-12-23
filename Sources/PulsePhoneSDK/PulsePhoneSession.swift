@@ -73,7 +73,10 @@ public final class PulsePhoneSession: Sendable {
     package func submit(_ action: LiveAction, actionID: CanonicalUUID) throws -> RepositoryJSONObject {
         try session.submit(commandID: action.commandID, rawArguments: action.arguments, actionID: actionID)
     }
-    package func recordLocalAction(_ body: RepositoryJSONObject) throws { try session.recordLocalAction(body) }
+    package func recordScreenshot(_ event: LiveScreenshotAudit) throws {
+        guard event.target == session.canonicalUDID else { throw RuntimeClientError.targetMismatch }
+        try session.recordLocalAction(event.body(clientInstanceID: clientInstanceID))
+    }
     package func openStream(_ input: LiveInput, actionID: CanonicalUUID, interactionID: CanonicalUUID) throws -> ProductionRuntimeLiveStream {
         try session.openStream(commandID: input.commandID, rawArguments: input.arguments, actionID: actionID, interactionID: interactionID)
     }
