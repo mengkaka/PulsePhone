@@ -67,6 +67,9 @@
 | `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 0.2.4生产包已全局交付，完整Gate与iOS26入口通过；iOS18离线补验见DV-018 |
 | `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
 | `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `resolved` | 2026-12-23 双 Helper 通道隔离已修复，owner 接受现有验证并免除额外真机复验 |
+| `OBS-044` | 同一 Live 会话展开后仍沿用外屏比例 | High | `investigating` | 2026-12-23，稳定跨屏格式切换及输入隔离 |
+| `OBS-045` | 内屏视频与交互几何不一致，触控无法就绪 | High | `investigating` | 2026-12-23，核对 CoreDevice 内建显示清单和活动屏语义 |
+| `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `investigating` | 2026-12-23，分 provider 验证当前屏的捕获路径 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1671,3 +1674,22 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 状态：`resolved`（2026-12-23）。`24a36f4` 将 Swift dev 目录分离为 `Catalog-dev/`，但两个 Go Helper 仍读 `Catalog/`，导致 0.2.4 (1) 在 iOS 27.3.1 (24C101) 上误报服务启动失败。合同 `37c5220`、`7526c4c`，修复 `ce7dff4`：Runtime 启动及重启两个 Helper 时均绑定同一通道，禁止跨通道回退，校验错误返回 `developerImageIntegrityFailed/validating`。
 - 验证：0.2.4 (2) 候选 `ecba544` 通过真实双 Helper 异摘要、重启、快照替换、目录缺失与软链接回归，44 个 CLI 变体及 packaged Runtime health 通过。合并后 `0c8ad17` 的 `make build`、`make check` 通过（Swift 1106 通过、4 项实体 opt-in 跳过）。证据：`build/observations/obs043-20261223/` 下的 `swift-4.log`、`packaged-matrix.log`、`main-gate/summary.json`。
 - 关闭依据：owner 明确接受上述结果，取消额外的 release → dev → release 异摘要真机挂载复验要求。该场景未执行，未将旧版临时复制目录后的挂载计为修复验证。
+
+
+## OBS-044：同一 Live 会话展开后仍沿用外屏比例
+
+- 状态：`investigating`，High，2026-12-23。合同：PRD Live 窗口几何、TRD 06 §27.1.3–4。
+- 复现：正式 0.2.4 (2) `ecba544`，Duo iOS 27.3 (24C69)，外屏 1398×2034 → 展开，sourceEpoch 4 持续收帧，无新 presentation，竖窗上下黑边。重新连接及新建 Live 均采得 2034×1432，画布 533×375 pt。两种 shape 差 0.016716，高于现有 0.015；不能把面板原生尺寸当成视频尺寸。
+- 计划与关闭：保留异常裁切保护；验证稳定换屏双向提交、过渡期取消输入、普通旋转与短暂异常回归、打包后真机不重开窗口往返。下一步：确定新形状佐证和安全门禁合同。
+
+## OBS-045：内屏视频与交互几何不一致
+
+- 状态：`investigating`，High，2026-12-23。合同：PRD §8.4、TRD 01 §7.3、06 §27.1.4。
+- 同 OBS-044 设备。连接 epoch 2/3/4，独立查询成功仍报告 1398×2034 portrait，展开后 Live 为横向，持续 `Controls awaiting geometry`；非单纯旧缓存。现有 helper 仅认唯一内建 primary。
+- 计划与关闭：核实活动显示、方向和 HID 目标；歧义不猜，验证折叠和展开时的 GUI/CLI 准确落点、换屏旧输入失效及普通单屏回归。下一步：采集只读显示清单。
+
+## OBS-046：展开时截图全黑且 Element 返回空结果
+
+- 状态：`investigating`，High，2026-12-23。合同：PRD screenshot、TRD 06、09 capture。依赖 OBS-045 的显示识别。
+- 同 OBS-044 设备。Live 开关前后 `element.snapshot` 的 DVT 捕获与 CLI PNG 同哈希，2034×1398，全黑、0 元素，degraded=false。19:37 对照目视确认：CLI PNG SHA-256 `5820c1e7780c2ddc4550059584504a511637b1fd7e0d05b1e5fbdf2dd300d9e4` 黑屏，Live 窗口 `993ab77c5e514f2383c7c04a9f2e244db7815e00b1060bf7de31996e3c17cc73` 显示内屏桌面、Touch preparing。临时图已删除。
+- 计划与关闭：核实 provider 与显示选择，不以黑色像素判失败；验证 Live 开/关、内外屏真实截图与 Element 匹配，合法黑图及单屏回归。下一步：分离三条捕获路径取证。
