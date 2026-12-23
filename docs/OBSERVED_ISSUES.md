@@ -68,7 +68,7 @@
 | `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
 | `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `resolved` | 2026-12-23 双 Helper 通道隔离已修复，owner 接受现有验证并免除额外真机复验 |
 | `OBS-044` | 同一 Live 会话展开后仍沿用外屏比例 | High | `investigating` | 2026-12-23，同一 Live 双向换屏通过，换屏中手势取消待验 |
-| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `investigating` | 2026-12-23，新连接直调 normalTouch 仍未命中内屏；Live 同尺寸反转开流失败另查 |
+| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `investigating` | 2026-12-23，确认固定 HID 目标指向外屏，内屏匹配探针成功；修复 CLI/Live |
 | `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `investigating` | 2026-12-23，双向捕获通过；外屏 Live 关闭与一次超时待复核 |
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `open` | 2026-12-23，保留用户拖动后的位置，独立于 Duo 触控 |
 | `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
@@ -1695,7 +1695,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 2026-12-23 同 OBS-044 开发包。计算器内屏 Live 点 7 无效，真机手点 8 可见；外屏 CLI 点 9、3，Live 点 7、5、1，真机显示 893,751。再展开后，活动内屏 `landscapeRight` 2670×1878，重新识别数字 7，CLI acknowledged、Live 记录 p0/p1，均无输入。两次点击前后 PNG SHA-256 均为 `3008c538bed6bff1def0206bd9d7640eb1d5be46b7718654ce2958363e287f75`。普通点击使用 Universal HID，不能从边缘手势的 Indigo target 推断原因。单次 `rotate --direction left` 回报 landscapeLeft，但实际仍 landscapeRight（visibleOrientationConfirmed=false）。
 - 2026-12-23 同包同窗口，物理旋转后视频 1432×2034，活动内屏 `rot180`（portraitUpsideDown，1878×2670），并非外屏成功时的 `rot0`。截图 2007×2853，Element 24 个元素、未降级。以新坐标 CLI 点 7 收到 acknowledged，Live 鼠标点 3 有 p0/p1；前后截图 SHA-256 均为 `009105fa74179f5204dfaeabf0ebf11c5f8d83330c0c537ffee9d183b46a194b`，计算器仍为 893,751。仅排除横屏独有故障；不能据此断言发往外屏。
 - 2026-12-23 同包同窗口，活动内屏 `rot0` 与外屏成功时方向相同。Element revision 63、portrait 1878×2670，2007×2853 标注图 24 元素未降级，目视与 Live 计算器一致。CLI 按新坐标点 7 acknowledged，Live 点 3 出现 Touch unavailable；点击前后读数 893,751，PNG SHA-256 均为 `7cf28e7a8b2731158443ee7727b7280bf5d9d8952f205e2cf21fc333d068fb35`。CLI 无效不局限于旋转投影；Live 本次只有 p0，18 ms 后 `streamOpen/capabilityUnavailable`，无 p1，不能算作已发送。GUI 最后记录采用 revision 62 portraitUpsideDown，未见随后同宽高的正竖向更新。
-- 2026-12-23 直立、展开且内屏 rot0，`2b4c2f2` 同源 Go Helper 独立新建连接（临时 `go test -overlay`，非 packaged 验收）。Element revision 66 重新定位 7，直接调用 `Backend.touch`，按下 110 ms 后释放，`coredevice.normalTouch` acknowledged。前后仅中心圆点区域 2654 像素变化，目视读数仍 893,751；调用后 PNG SHA-256 `cfc596e70140f103317a90d4898433e40b6366377c9a2dd1a2366c24330f1c80` 与只做旋转的新连接截图完全相同。无需经过 GUI 或复用旧 HID 连接也能复现，尚不能断言投往哪块屏。下一步：核实 Universal HID mainTouchscreen 与活动内屏的目标关系；Live 同尺寸反转的开流几何校验仍需独立复核。
+- 2026-12-23 直立、展开且内屏 rot0，`2b4c2f2` 同源 Go Helper 独立新建连接（临时 `go test -overlay`，非 packaged 验收）。Element revision 66 重新定位 7，直接调用 `Backend.touch`，按下 110 ms 后释放，`coredevice.normalTouch` acknowledged。前后仅中心圆点区域 2654 像素变化，目视读数仍 893,751；调用后 PNG SHA-256 `cfc596e70140f103317a90d4898433e40b6366377c9a2dd1a2366c24330f1c80` 与只做旋转的新连接截图完全相同。无需经过 GUI 或复用旧 HID 连接也能复现，尚不能断言投往哪块屏。
+- 2026-12-23 根因：Duo 同时提供两个内建 touchscreen。按 HID displayUUID 对照活动面板 uniqueId，原 CLI 和 Live 固定的 257 实为非活动外屏；本次内屏为 258。独立 Helper 只改目标，正竖屏点 7（110 ms），计算器 893,751 → 8,937,517，截图 SHA-256 `86cd6879caea722e6be35876f0f3b56e3878aedeb2bbee67159275b512aa24ec`，已目视复核。下一步：按 PRD §8.4、TRD 05/06 动态匹配并锁定手势目标，补同尺寸反转开流拒绝后的安全恢复及回归。
 
 ## OBS-046：展开时截图全黑且 Element 返回空结果
 

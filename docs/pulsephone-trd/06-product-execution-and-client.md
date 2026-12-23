@@ -481,7 +481,9 @@ GUI在AppKit接受mouseDown时记录首触起点，分别记录StreamOpen完成�
 
 open/send/close/cancel失败必须保留typed stage并回到可再次开始gesture的有界状态。optimistic overlay不构成backend或设备成功证据；不得使用`try?`或等价路径把失败转换为永久closing、静默丢帧或无reason的无响应。
 
-edge classification只在visual canvas begin时发生。edge=`none`的tap/drag/pointer使用generation-scoped Universal HID `mainTouchscreen`；明确edge使用Indigo digitizer。edge point按上表投影，visual edge label也投影到canonical portrait edge：
+单内建屏保留 `mainTouchscreen` 快路径。多内建屏的显示方向和尺寸不能唯一确定 HID 服务，Helper 在每次 normalTouch 或 pointer 开流时读取当前 Universal HID `connectedServices`，与活动内建屏清单按 `displayUUID == uniqueId` 唯一匹配内建 touchscreen（usage page 13、usage 4）。用本次投影的 logicalWidth、logicalHeight、orientation 核对活动屏，不再投影。该目标校验不要求 Runtime 每次另发 geometry OneShot。身份缺失、歧义、查询失败或几何冲突均在第一帧前拒绝，不猜服务号、不回退主屏。仅在手势内固定本次 `_ServiceID`，包括 end、cancel、异常释放；换屏不可迁移旧手势。屏幕标识不出 Helper、不落盘。若同尺寸反转未触发视频格式变化，Live 开流因 capabilityUnavailable 被拒后丢弃旧输入，复用当前 capture activation 有界刷新几何，绝不自动重放。回归须包含乱序服务与非固定 ID、缺失/重复匹配、同尺寸反转、换屏后释放原目标以及单屏兼容。
+
+edge classification只在visual canvas begin时发生。edge=`none`的tap/drag/pointer使用generation-scoped Universal HID 的活动屏触控服务；明确edge使用Indigo digitizer。edge point按上表投影，visual edge label也投影到canonical portrait edge：
 
 | orientation | visual top/right/bottom/left -> canonical edge |
 | --- | --- |

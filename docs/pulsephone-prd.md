@@ -462,7 +462,7 @@ portraitUpsideDown   (x, y) -> (1-x, 1-y)
 landscapeLeft        (x, y) -> (1-y, x)
 ```
 
-projection 后才按 canonical decimal 规则映射到 `0...65535`。geometry/orientation 缺失、stale、与 presentation 未收敛或在 interaction 中变化时，坐标动作必须 fail closed；public CLI 不能依赖此前 GUI interaction 曾经同步 geometry。普通屏内 touch 使用 generation-scoped Universal HID `mainTouchscreen`；只有 GUI 在 visual edge slop 内明确分类的 system edge gesture 使用 Indigo digitizer，CLI drag/swipe 不从坐标猜测 edge。
+projection 后才按 canonical decimal 规则映射到 `0...65535`。geometry/orientation 缺失、stale、与 presentation 未收敛或在 interaction 中变化时，坐标动作必须 fail closed；public CLI 不能依赖此前 GUI interaction 曾经同步 geometry。普通屏内 touch 使用 generation-scoped Universal HID（单内建屏沿用 `mainTouchscreen`；多内建屏必须唯一匹配活动内建屏的触控服务，匹配失败拒绝输入；一次手势含释放不得跨屏）；只有 GUI 在 visual edge slop 内明确分类的 system edge gesture 使用 Indigo digitizer，CLI drag/swipe 不从坐标猜测 edge。
 
 GUI 每个自然 pointer gesture 继续拥有独立的逻辑 StreamSession，但稳定 live 会话中的首触关键路径必须复用 current connection epoch 下已经 ready 的 post-capture Helper generation、generation-scoped HID service 和 Runtime 权威 geometry snapshot。只要 snapshot 的 connectionEpoch、geometryRevision、orientation、presentation convergence 和 owner lineage 仍为 current，Runtime 不得为每次 mouseDown 强制同步执行新的设备 display-geometry OneShot 或重新初始化底层 input service。只有 snapshot 缺失、stale、冲突或已有权威事件表明 geometry 变化时，才允许在任何 Helper frame 前刷新或 fail closed。
 
@@ -895,7 +895,7 @@ normalized:
   视觉左上=(0,0)，右下=(1,1)，使用当前显示方向。
 ```
 
-visual normalized point 只在 canvas/CLI/overlay 层存在。Runtime 使用 current `connectionEpoch + geometryRevision + logical size + orientation`执行§8.4定义的唯一方向投影；Helper 只接收已经投影到 canonical portrait digitizer space 的 point/edge，不得再次旋转。GUI pointer StreamOpen 必须携带 exact orientation；CLI coordinate action 必须在 admission 前取得同一 current geometry，不能从 capture width/height、设备名称、上一次 GUI 会话或默认 landscape direction 推断。普通 pointer/tap/drag 走 Universal HID `mainTouchscreen`，明确 system edge gesture 才走 Indigo。
+visual normalized point 只在 canvas/CLI/overlay 层存在。Runtime 使用 current `connectionEpoch + geometryRevision + logical size + orientation`执行§8.4定义的唯一方向投影；Helper 只接收已经投影到 canonical portrait digitizer space 的 point/edge，不得再次旋转。GUI pointer StreamOpen 必须携带 exact orientation；CLI coordinate action 必须在 admission 前取得同一 current geometry，不能从 capture width/height、设备名称、上一次 GUI 会话或默认 landscape direction 推断。普通 pointer/tap/drag 走 §8.4 的活动屏 Universal HID，明确 system edge gesture 才走 Indigo。
 
 geometry revision 改变时必须 cancel 旧 interaction、清除旧 overlay，并使用新 geometry 更新窗口比例和坐标映射。首次geometry使用默认window reservation；用户完成手动缩放后，后续geometry或方向变化保留用户当前canvas长边尺度，只重算另一轴并裁限到current screen visible frame，不无条件跳回默认大小。
 
