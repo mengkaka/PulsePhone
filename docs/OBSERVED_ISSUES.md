@@ -68,10 +68,10 @@
 | `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
 | `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `resolved` | 2026-12-23 双 Helper 通道隔离已修复，owner 接受现有验证并免除额外真机复验 |
 | `OBS-044` | 同一 Live 会话展开后仍沿用外屏比例 | High | `investigating` | 2026-12-23，同一 Live 双向换屏通过，换屏中手势取消待验 |
-| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `investigating` | 2026-12-23，内屏三方向 CLI 均无效；正竖向 Live 开流失败，待区分几何与 HID |
+| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `investigating` | 2026-12-23，新连接直调 normalTouch 仍未命中内屏；Live 同尺寸反转开流失败另查 |
 | `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `investigating` | 2026-12-23，双向捕获通过；外屏 Live 关闭与一次超时待复核 |
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `open` | 2026-12-23，保留用户拖动后的位置，独立于 Duo 触控 |
-| `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `investigating` | 2026-12-23，平放正竖和倒竖均与 Xcode 活动屏结果一致，待直立对照 |
+| `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1694,7 +1694,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 计划与关闭：核实活动显示、方向和 HID 目标；歧义不猜，验证折叠和展开时的 GUI/CLI 准确落点、换屏旧输入失效及普通单屏回归。2026-12-23 只读 Helper 真机探针：外屏 primary=true/active=false，内屏 primary=false/active=true，rot90，nativeSize 1878×2670。`fe97781` 后按唯一活动内建屏取几何，Helper 真机已返回 landscapeRight 2670×1878；歧义/外接屏/单屏回归通过。实现 `e38c63d`、`2b4c2f2`。`9b02a38` 已验证仅在交互几何和视频一致后才启用坐标，不能据此断言 HID 命中内屏。
 - 2026-12-23 同 OBS-044 开发包。计算器内屏 Live 点 7 无效，真机手点 8 可见；外屏 CLI 点 9、3，Live 点 7、5、1，真机显示 893,751。再展开后，活动内屏 `landscapeRight` 2670×1878，重新识别数字 7，CLI acknowledged、Live 记录 p0/p1，均无输入。两次点击前后 PNG SHA-256 均为 `3008c538bed6bff1def0206bd9d7640eb1d5be46b7718654ce2958363e287f75`。普通点击使用 Universal HID，不能从边缘手势的 Indigo target 推断原因。单次 `rotate --direction left` 回报 landscapeLeft，但实际仍 landscapeRight（visibleOrientationConfirmed=false）。
 - 2026-12-23 同包同窗口，物理旋转后视频 1432×2034，活动内屏 `rot180`（portraitUpsideDown，1878×2670），并非外屏成功时的 `rot0`。截图 2007×2853，Element 24 个元素、未降级。以新坐标 CLI 点 7 收到 acknowledged，Live 鼠标点 3 有 p0/p1；前后截图 SHA-256 均为 `009105fa74179f5204dfaeabf0ebf11c5f8d83330c0c537ffee9d183b46a194b`，计算器仍为 893,751。仅排除横屏独有故障；不能据此断言发往外屏。
-- 2026-12-23 同包同窗口，活动内屏 `rot0` 与外屏成功时方向相同。Element revision 63、portrait 1878×2670，2007×2853 标注图 24 元素未降级，目视与 Live 计算器一致。CLI 按新坐标点 7 acknowledged，Live 点 3 出现 Touch unavailable；点击前后读数 893,751，PNG SHA-256 均为 `7cf28e7a8b2731158443ee7727b7280bf5d9d8952f205e2cf21fc333d068fb35`。CLI 无效不局限于旋转投影；Live 本次只有 p0，18 ms 后 `streamOpen/capabilityUnavailable`，无 p1，不能算作已发送。GUI 最后记录采用 revision 62 portraitUpsideDown，未见随后同宽高的正竖向更新。下一步：对照 Live 开流预期与获准几何，验证同尺寸反转后的刷新路径；与 CLI 已获回执但未命中的 HID 投递分开定位。
+- 2026-12-23 同包同窗口，活动内屏 `rot0` 与外屏成功时方向相同。Element revision 63、portrait 1878×2670，2007×2853 标注图 24 元素未降级，目视与 Live 计算器一致。CLI 按新坐标点 7 acknowledged，Live 点 3 出现 Touch unavailable；点击前后读数 893,751，PNG SHA-256 均为 `7cf28e7a8b2731158443ee7727b7280bf5d9d8952f205e2cf21fc333d068fb35`。CLI 无效不局限于旋转投影；Live 本次只有 p0，18 ms 后 `streamOpen/capabilityUnavailable`，无 p1，不能算作已发送。GUI 最后记录采用 revision 62 portraitUpsideDown，未见随后同宽高的正竖向更新。
+- 2026-12-23 直立、展开且内屏 rot0，`2b4c2f2` 同源 Go Helper 独立新建连接（临时 `go test -overlay`，非 packaged 验收）。Element revision 66 重新定位 7，直接调用 `Backend.touch`，按下 110 ms 后释放，`coredevice.normalTouch` acknowledged。前后仅中心圆点区域 2654 像素变化，目视读数仍 893,751；调用后 PNG SHA-256 `cfc596e70140f103317a90d4898433e40b6366377c9a2dd1a2366c24330f1c80` 与只做旋转的新连接截图完全相同。无需经过 GUI 或复用旧 HID 连接也能复现，尚不能断言投往哪块屏。下一步：核实 Universal HID mainTouchscreen 与活动内屏的目标关系；Live 同尺寸反转的开流几何校验仍需独立复核。
 
 ## OBS-046：展开时截图全黑且 Element 返回空结果
 
@@ -1711,7 +1712,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-048：Duo 展开时旋转命令未改变活动屏方向
 
-- 状态：`investigating`，Medium，2026-12-23。合同：PRD §8.5、TRD 06 §27.1.4。与 OBS-009 的相对/绝对请求错误不同，当前实现每次仅发一次相对旋转。影响是没有可见转屏，不是将回执误报为可见成功。
+- 状态：`resolved`，Medium，2026-12-23。合同：PRD §8.5、TRD 06 §27.1.4。按与 Xcode 对照的验收口径关闭：未见可见方向或确认逻辑偏离合同，无需修改产品；不表示 Duo 已支持强制转屏。
 - 同 OBS-044 设备、计算器、开发包 0.2.4 (4) `2b4c2f2`。横向请求 left，响应 landscapeLeft，实际仍 landscapeRight。物理转为倒竖屏后，方向锁关闭，Xcode 报 faceUp；请求 right，响应 portraitUpsideDown，3 次采样（275 ms）未变，`visibleOrientationConfirmed=false`。Xcode 27.3 (27C47) `devicectl` 699.4 独立请求 right 也未转屏。两组请求前、后和延迟复核，外屏 inactive/rot0，内屏 active/rot180；截图与 OBS-045 倒竖向哈希一致。未观察到仅延长确认窗口即可解决的证据。
 - 2026-12-23 同一计算器、方向锁关闭，物理转至内屏 `rot0`。PulsePhone 与 Xcode 分别单次 right，前后及 2 s 后活动屏均 `rot0`，截图均与 OBS-045 正竖向哈希一致。PulsePhone `rotateResponseOrientation` 和 `currentDisplayOrientation` 均为 portrait，3 次采样（279 ms），`displayOrientationChanged=false`、`visibleOrientationConfirmed=false`、`outcomeKnown=false`。Xcode `orientation get/rotate` 报机身 faceUp，`info displays` 报活动屏 rot0。两次平放对照的活动屏方向与可见效果一致，未发现 PulsePhone 误报；不将机身姿态和屏幕方向作字面比较。
-- 方向请求针对设备，确认读取活动屏；暂不能区分平放姿态、前台应用与双屏设备限制。下一步：同一 App、展开且非平放，核对设备方向、两面板实际方向、Live 和截图，对比单次相对旋转。关闭需确认可达方向及不可达时的反馈语义，不以响应值覆盖实际几何。
+- 2026-12-23 同包同窗口，展开直立、未锁方向，Xcode `orientation get` 在各次请求前后报 landscapeLeft，活动内屏 rot0。分别右转均回执 portrait；随后左转 PulsePhone 回执 landscapeLeft，Xcode 为 portraitUpsideDown。独立 Helper 新连接首次左转也返回 portraitUpsideDown，另一新连接左、右分别返回 landscapeRight、portraitUpsideDown，故不能仅归因于连接复用。打包 CLI 上一回执为 landscapeLeft 时单次左转返回 portraitUpsideDown，与 Xcode 一致；反向操作返回 landscapeLeft。回执序列符合相对旋转，不能仅按相同显示方向推定相同请求起点，未证明系统内部状态的作用域。
+- 两端各次前后及 2 s 后内屏均 rot0、外屏 inactive，Live sourceEpoch 3 持续出帧，无新画幅切换。打包 CLI 每次 3 次查询，均 `unchanged`，未用回执改写屏幕方向。直立基线、对齐后的左转与恢复截图均 2007×2853、SHA-256 `e2cf52e7428f43852c2067f387ec08c7ef9c852b31d3f9b5481474b553dc2125`。`TestBackendRotateMatchesLegacyConfirmationContract` 通过。物理旋转可达 rot0/90/180；不推断其他 App 或方向。若同等条件下 Xcode 可转但产品不可转、或产品误报，再打开。
