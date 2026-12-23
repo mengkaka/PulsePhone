@@ -60,6 +60,19 @@ struct ProductionVideoPresentationTracker: Sendable {
 
     static let debounceNanoseconds: UInt64 = 400_000_000
     private(set) var current: LiveSamplePresentationFormat?
+    // A shape change never participates in the normal two-frame timer.
+    enum ShapeGate: Equatable, Sendable {
+        case clear
+        case isolating
+        case stable(UUID)
+    }
+
+    private var shapeCandidate: Candidate?
+    var shapeGate: ShapeGate {
+        guard let shapeCandidate else { return .clear }
+        return shapeCandidate.sampleCount >= 3 ? .stable(shapeCandidate.token) : .isolating
+    }
+
     private var candidate: Candidate?
     private let sourceEpoch: UInt64
 
@@ -73,7 +86,7 @@ struct ProductionVideoPresentationTracker: Sendable {
         at nanoseconds: UInt64
     ) -> Observation {
         guard width > 0, height > 0 else {
-            candidate = nil
+            discardCandidate()
             return .anomalous
         }
         guard let current else {
@@ -90,7 +103,7 @@ struct ProductionVideoPresentationTracker: Sendable {
         guard current.dimensions.widthUnits != width
                 || current.dimensions.heightUnits != height
         else {
-            candidate = nil
+            discardCandidate()
             return .unchanged
         }
 
@@ -104,8 +117,18 @@ struct ProductionVideoPresentationTracker: Sendable {
                 <= LiveSamplePresentationFormat.normalizedShapeTolerance
         else {
             candidate = nil
+            if var pending = shapeCandidate, pending.width == width, pending.height == height {
+                pending.sampleCount = min(3, pending.sampleCount + 1)
+                shapeCandidate = pending
+            } else {
+                shapeCandidate = Candidate(
+                    deadlineNanoseconds: .max, height: height, sampleCount: 1,
+                    token: UUID(), width: width
+                )
+            }
             return .anomalous
         }
+        shapeCandidate = nil
 
         if var candidate,
            candidate.width == width,
@@ -153,7 +176,21 @@ struct ProductionVideoPresentationTracker: Sendable {
         return format
     }
 
+    mutating func confirmShape(token: UUID, geometry: DisplayGeometryDTO) -> LiveSamplePresentationFormat? {
+        let landscape = geometry.orientation == .landscapeLeft || geometry.orientation == .landscapeRight
+        guard shapeGate == .stable(token), let pending = shapeCandidate,
+              geometry.geometryRevision > 0, landscape == (pending.width > pending.height),
+              let format = try? LiveSamplePresentationFormat(
+                  sourceEpoch: sourceEpoch, width: pending.width, height: pending.height
+              ), format.aligns(with: geometry),
+              case .committed(let committed) = commit(pending)
+        else { return nil }
+        shapeCandidate = nil
+        return committed
+    }
+
     mutating func discardCandidate() {
+        shapeCandidate = nil
         candidate = nil
     }
 
@@ -569,8 +606,11 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
     typealias PresentationHandler = @Sendable (
         LiveSamplePresentationFormat
     ) -> Void
+    typealias ShapeGateHandler = @Sendable (ProductionVideoPresentationTracker.ShapeGate) -> Void
     typealias DisplayGateHandler = @Sendable (Bool) -> Void
     typealias StallHandler = @Sendable (VideoBindingIdentity) -> Void
+
+    let mapping: ProductionVideoSourceMapping
 
     enum VisualChangeProbeArmOutcome: String, Sendable {
         case armed
@@ -625,15 +665,18 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
 
     private init(
         binding: VideoBindingIdentity,
-        geometry: DisplayGeometryDTO,
+        mapping: ProductionVideoSourceMapping,
         sourceWidth: UInt64,
         sourceHeight: UInt64,
         audioAuthorized: Bool,
         captureReadyHandler: CaptureReadyHandler?,
         presentationHandler: PresentationHandler?,
+        shapeGateHandler: ShapeGateHandler?,
         displayGateHandler: DisplayGateHandler?,
         stallHandler: StallHandler?
     ) throws {
+        self.mapping = mapping
+        let geometry = mapping.geometry
         self.captureReadyHandler = captureReadyHandler
         self.stallHandler = stallHandler
         liveSnapshotFrameProvider = try LiveSnapshotFrameProvider(
@@ -646,6 +689,7 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
             sourceWidth: sourceWidth,
             sourceHeight: sourceHeight,
             presentationHandler: presentationHandler,
+            shapeGateHandler: shapeGateHandler,
             displayGateHandler: displayGateHandler
         )
         if audioAuthorized {
@@ -668,6 +712,7 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         mapping: ProductionVideoSourceMapping,
         captureReadyHandler: CaptureReadyHandler? = nil,
         presentationHandler: PresentationHandler? = nil,
+        shapeGateHandler: ShapeGateHandler? = nil,
         displayGateHandler: DisplayGateHandler? = nil,
         stallHandler: StallHandler? = nil
     ) throws -> ProductionBoundVideoSession {
@@ -680,6 +725,7 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
             inventory: inventory,
             captureReadyHandler: captureReadyHandler,
             presentationHandler: presentationHandler,
+            shapeGateHandler: shapeGateHandler,
             displayGateHandler: displayGateHandler,
             stallHandler: stallHandler
         )
@@ -692,6 +738,7 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         inventory: VideoSourceInventory,
         captureReadyHandler: CaptureReadyHandler? = nil,
         presentationHandler: PresentationHandler? = nil,
+        shapeGateHandler: ShapeGateHandler? = nil,
         displayGateHandler: DisplayGateHandler? = nil,
         stallHandler: StallHandler? = nil
     ) throws -> ProductionBoundVideoSession {
@@ -719,13 +766,14 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
             : mapping.geometry.logicalHeight
         let session = try ProductionBoundVideoSession(
             binding: binding,
-            geometry: mapping.geometry,
+            mapping: mapping,
             sourceWidth: sourceWidth,
             sourceHeight: sourceHeight,
             audioAuthorized: AVCaptureDevice.authorizationStatus(for: .audio)
                 == .authorized,
             captureReadyHandler: captureReadyHandler,
             presentationHandler: presentationHandler,
+            shapeGateHandler: shapeGateHandler,
             displayGateHandler: displayGateHandler,
             stallHandler: stallHandler
         )
@@ -758,6 +806,7 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         inventory: VideoSourceInventory,
         captureReadyHandler: CaptureReadyHandler? = nil,
         presentationHandler: PresentationHandler? = nil,
+        shapeGateHandler: ShapeGateHandler? = nil,
         displayGateHandler: DisplayGateHandler? = nil,
         stallHandler: StallHandler? = nil
     ) throws -> ProductionBoundVideoSession {
@@ -785,13 +834,14 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
             : mapping.geometry.logicalHeight
         let session = try ProductionBoundVideoSession(
             binding: binding,
-            geometry: mapping.geometry,
+            mapping: mapping,
             sourceWidth: sourceWidth,
             sourceHeight: sourceHeight,
             audioAuthorized: AVCaptureDevice.authorizationStatus(for: .audio)
                 == .authorized,
             captureReadyHandler: captureReadyHandler,
             presentationHandler: presentationHandler,
+            shapeGateHandler: shapeGateHandler,
             displayGateHandler: displayGateHandler,
             stallHandler: stallHandler
         )
@@ -816,6 +866,11 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
     }
 
     var bindingIdentity: VideoBindingIdentity { collector.bindingIdentity }
+    var shapeGate: ProductionVideoPresentationTracker.ShapeGate { collector.shapeGate }
+
+    func confirmShape(token: UUID, geometry: DisplayGeometryDTO) -> LiveSamplePresentationFormat? {
+        collector.confirmShape(token: token, geometry: geometry)
+    }
 
     var isWithholdingLiveResizeFrames: Bool {
         collector.isWithholdingLiveResizeFrames
@@ -1203,14 +1258,17 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         case .dropped:
             break
         case .enqueued(let acceptedBinding):
-            liveSnapshotFrameProvider.setWithheld(false)
-            liveSnapshotFrameProvider.publish(
-                sampleBuffer: sample.sampleBuffer,
-                capturedAtNanoseconds: sample.delegateMonotonicNanoseconds,
-                frameSequence: sample.frameSequence,
-                binding: acceptedBinding,
-                visualFingerprint: visualFingerprint
-            )
+            let pendingShape = collector.shapeGate != .clear
+            liveSnapshotFrameProvider.setWithheld(pendingShape)
+            if !pendingShape {
+                liveSnapshotFrameProvider.publish(
+                    sampleBuffer: sample.sampleBuffer,
+                    capturedAtNanoseconds: sample.delegateMonotonicNanoseconds,
+                    frameSequence: sample.frameSequence,
+                    binding: acceptedBinding,
+                    visualFingerprint: visualFingerprint
+                )
+            }
             observeLivenessSample(atNanoseconds: sample.delegateMonotonicNanoseconds)
             signalCaptureReady(binding: acceptedBinding)
         case .withheld(let acceptedBinding):
@@ -1541,6 +1599,7 @@ final class ProductionVideoObservationCollector: @unchecked Sendable {
     private var enqueueMonotonicNanoseconds = [UInt64]()
     private var latencyMicroseconds = [UInt64]()
     private let lock = NSLock()
+    private let shapeGateHandler: ProductionBoundVideoSession.ShapeGateHandler?
     private let displayGateHandler: ProductionBoundVideoSession.DisplayGateHandler?
     private var liveResizeFrozenOrientation: LiveSamplePresentationOrientation?
     private var liveResizeWithholding = false
@@ -1559,11 +1618,13 @@ final class ProductionVideoObservationCollector: @unchecked Sendable {
         sourceWidth: UInt64,
         sourceHeight: UInt64,
         presentationHandler: ProductionBoundVideoSession.PresentationHandler? = nil,
+        shapeGateHandler: ProductionBoundVideoSession.ShapeGateHandler? = nil,
         displayGateHandler: ProductionBoundVideoSession.DisplayGateHandler? = nil
     ) {
         self.binding = binding
         self.geometry = geometry
         self.presentationHandler = presentationHandler
+        self.shapeGateHandler = shapeGateHandler
         self.displayGateHandler = displayGateHandler
         self.presentationTracker = ProductionVideoPresentationTracker(
             sourceEpoch: binding.sourceEpoch
@@ -1574,6 +1635,23 @@ final class ProductionVideoObservationCollector: @unchecked Sendable {
 
     var bindingIdentity: VideoBindingIdentity {
         lock.withLock { binding }
+    }
+
+    var shapeGate: ProductionVideoPresentationTracker.ShapeGate {
+        lock.withLock { presentationTracker.shapeGate }
+    }
+
+    func confirmShape(token: UUID, geometry: DisplayGeometryDTO) -> LiveSamplePresentationFormat? {
+        lock.withLock {
+            guard !stopped, geometry.connectionEpoch == binding.connectionEpoch,
+                  geometry.geometryRevision > binding.geometryRevision
+                    || (geometry.geometryRevision == binding.geometryRevision && geometry == self.geometry),
+                  let format = presentationTracker.confirmShape(token: token, geometry: geometry)
+            else { return nil }
+            sourceWidth = format.dimensions.widthUnits
+            sourceHeight = format.dimensions.heightUnits
+            return format
+        }
     }
 
     var currentPresentation: LiveSamplePresentationFormat? {
@@ -1693,11 +1771,17 @@ final class ProductionVideoObservationCollector: @unchecked Sendable {
             lock.unlock()
             return .dropped
         }
+        let previousGate = presentationTracker.shapeGate
         let observation = presentationTracker.observe(
             width: activeFormatWidth,
             height: activeFormatHeight,
             at: delegateMonotonicNanoseconds
         )
+        let nextGate = presentationTracker.shapeGate
+        defer {
+            // Both return paths below unlock before callbacks, including live resize.
+            if previousGate != nextGate { shapeGateHandler?(nextGate) }
+        }
         switch observation {
         case .committed(let format):
             cancelPresentationDeadline()
@@ -1750,6 +1834,7 @@ final class ProductionVideoObservationCollector: @unchecked Sendable {
     func stop() {
         lock.lock()
         stopped = true
+        presentationTracker.discardCandidate()
         liveResizeFrozenOrientation = nil
         liveResizeWithholding = false
         cancelPresentationDeadline()

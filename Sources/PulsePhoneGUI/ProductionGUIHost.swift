@@ -1713,7 +1713,7 @@ public final class ProductionGUIHostWindowController:
             )
             return false
         }
-        guard !state.liveResizeFramesWithheld,
+        guard !state.shapePending, !state.liveResizeFramesWithheld,
               !state.awaitingLiveResizePresentation
         else {
             recordPointerFailure(
@@ -1796,7 +1796,7 @@ public final class ProductionGUIHostWindowController:
         guard let state = windows[identifier], state.closeLifecycle.acceptsWork else {
             return false
         }
-        guard state.pointerGestureInProgress else { return false }
+        guard !state.shapePending, state.pointerGestureInProgress else { return false }
         do {
             let frame = try state.pointerController.move(
                 to: point,
@@ -1823,7 +1823,7 @@ public final class ProductionGUIHostWindowController:
         guard let state = windows[identifier], state.closeLifecycle.acceptsWork else {
             return false
         }
-        guard state.pointerGestureInProgress else { return false }
+        guard !state.shapePending, state.pointerGestureInProgress else { return false }
         do {
             let frame = try state.pointerController.end(
                 at: point,
@@ -1894,6 +1894,7 @@ public final class ProductionGUIHostWindowController:
     private func drivePointerQueue(in state: ProductionGUIHostWindowState) {
         guard state.closeLifecycle.acceptsWork,
               !state.captureGenerationTransitionInFlight,
+              !state.shapePending,
               !state.pointerInteractionQueue.isEmpty
         else { return }
         if let stream = state.pointerStream {
@@ -1960,6 +1961,7 @@ public final class ProductionGUIHostWindowController:
                     guard let self,
                           let state = self.windows[identifier],
                           state.closeLifecycle.acceptsWork,
+                          !state.shapePending,
                           state.pointerInteractionQueue.first?.interactionID
                             == interactionID
                     else {
@@ -2076,16 +2078,18 @@ public final class ProductionGUIHostWindowController:
     @MainActor
     private func flushPointerFrames(
         in state: ProductionGUIHostWindowState,
-        stream: ProductionRuntimeLiveStream
+        stream: ProductionRuntimeLiveStream,
+        cancelForShapeChange: Bool = false
     ) {
         guard let session = state.runtimeSession,
               let interaction = state.pointerInteractionQueue.first,
               interaction.interactionID == stream.interactionID,
-              !interaction.pendingFrames.isEmpty
+              cancelForShapeChange || !interaction.pendingFrames.isEmpty
         else { return }
-        let pending = interaction.pendingFrames
+        let pending = cancelForShapeChange ? [] : interaction.pendingFrames
         state.pointerInteractionQueue[0].pendingFrames.removeAll(keepingCapacity: true)
-        let terminal = ProductionPointerStreamTerminalDisposition.resolve(pending)
+        let terminal: ProductionPointerStreamTerminalDisposition = cancelForShapeChange
+            ? .cancel : .resolve(pending)
         if terminal != .keepOpen {
             state.pointerStreamClosing = true
         }
@@ -3573,6 +3577,7 @@ public final class ProductionGUIHostWindowController:
     private func refreshAvailabilityOverlay(
         in state: ProductionGUIHostWindowState
     ) {
+        if state.shapePending { state.liveModel.setPointerPreparing(reason: "awaitingGeometry") }
         state.availabilityOverlay.update(
             ProductionLiveAvailabilityOverlayPresentation(
                 videoAvailability: state.liveModel.videoAvailability,
@@ -4352,6 +4357,11 @@ public final class ProductionGUIHostWindowController:
                             }
                         }
                     },
+                    shapeGateHandler: { [weak self] gate in
+                        DispatchQueue.main.async { [weak self] in
+                            self?.handleShapeGate(gate, token: token, windowID: identifier)
+                        }
+                    },
                     displayGateHandler: { [weak self] withholding in
                         DispatchQueue.main.async { [weak self] in
                             MainActor.assumeIsolated {
@@ -4525,10 +4535,52 @@ public final class ProductionGUIHostWindowController:
     }
 
     @MainActor
+    private func handleShapeGate(
+        _ gate: ProductionVideoPresentationTracker.ShapeGate, token: UUID, windowID: String
+    ) {
+        guard let state = windows[windowID], state.closeLifecycle.acceptsWork,
+              state.boundVideoToken == token, let video = state.videoSession
+        else { return }
+        // Even a short crop invalidates the gesture that was in progress on entry.
+        if gate == .isolating {
+            if let stream = state.pointerStream {
+                // Drop unsent interactions, but retain the active stream until its
+                // normal cancellation/cleanup (including failure recovery) completes.
+                state.pointerInteractionQueue = Array(state.pointerInteractionQueue.prefix(1))
+                state.pointerGestureInProgress = false
+                state.pointerController = PointerInteractionController()
+                if !state.pointerStreamClosing {
+                    flushPointerFrames(in: state, stream: stream, cancelForShapeChange: true)
+                }
+            } else {
+                resetPointerInteractions(in: state)
+            }
+            state.observationOverlay = InputObservationOverlay()
+            state.interactionView.geometry = nil
+        }
+        guard gate == video.shapeGate else { return }
+        switch gate {
+        case .clear:
+            state.liveModel.reconcilePointerAvailability()
+            if state.liveModel.coordinateInputEnabled {
+                state.interactionView.geometry = state.liveModel.runtimeGeometry
+            }
+        case .isolating:
+            state.liveModel.setPointerPreparing(reason: "awaitingGeometry")
+        case .stable:
+            if let activationID = state.captureReadyActivationID, let session = state.runtimeSession {
+                beginCaptureReadyTransition(activationID: activationID, session: session, state: state)
+            }
+        }
+        refreshAvailabilityOverlay(in: state)
+    }
+
+    @MainActor
     private func beginCaptureReadyTransition(
         activationID: CanonicalUUID,
         session: any ProductionGUIHostRuntimeSession,
-        state: ProductionGUIHostWindowState
+        state: ProductionGUIHostWindowState,
+        shapeAttempt: Int = 0
     ) {
         guard state.runtimeSession === session,
               session.currentAttachment != nil
@@ -4537,6 +4589,8 @@ public final class ProductionGUIHostWindowController:
             state.captureGeometryRefreshPending = true
             return
         }
+        let videoToken = state.boundVideoToken ?? state.videoBindingToken
+        let requestedGate = state.videoSession?.shapeGate ?? .clear
         state.captureGenerationTransitionInFlight = true
         if !state.captureReadyCommitted {
             state.keyboardRuntimeCapabilityReady = false
@@ -4576,23 +4630,52 @@ public final class ProductionGUIHostWindowController:
                           let current = self.windows[windowID],
                           current.runtimeSession === session,
                           current.captureReadyActivationID == activationID,
+                          (current.boundVideoToken ?? current.videoBindingToken) == videoToken,
                           current.closeLifecycle.acceptsWork
                     else { return }
                     current.captureGenerationTransitionInFlight = false
                     let refreshPending = current.captureGeometryRefreshPending
                     current.captureGeometryRefreshPending = false
-                    if let geometry = transition?.geometry {
+                    var acceptsReceipt = requestedGate == .clear
+                    if case .stable(let candidate) = requestedGate,
+                       let video = current.videoSession, let videoToken,
+                       video.shapeGate == requestedGate,
+                       session.currentAttachment?.connectionEpoch == video.mapping.connectionEpoch,
+                       current.captureReadyConnectionEpoch == video.mapping.connectionEpoch {
+                        if let geometry = transition?.geometry,
+                           let format = video.confirmShape(token: candidate, geometry: geometry) {
+                            acceptsReceipt = true
+                            self.applyVideoPresentation(
+                                format, mapping: video.mapping, videoBindingToken: videoToken,
+                                windowID: windowID, hasFreshGeometry: true
+                            )
+                        } else if shapeAttempt < 2 && !refreshPending {
+                            // Display inventory can lag video; never retry at frame rate.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak current] in
+                                guard let self, let current, current.closeLifecycle.acceptsWork,
+                                      current.boundVideoToken == videoToken,
+                                      current.captureReadyActivationID == activationID,
+                                      current.videoSession?.shapeGate == requestedGate
+                                else { return }
+                                self.beginCaptureReadyTransition(
+                                    activationID: activationID, session: session, state: current,
+                                    shapeAttempt: shapeAttempt + 1
+                                )
+                            }
+                        }
+                    }
+                    if acceptsReceipt, !current.shapePending, let geometry = transition?.geometry {
                         _ = self.adoptCaptureReadyGeometry(
                             geometry,
                             in: current
                         )
                     }
-                    let geometryReady = current.liveModel.runtimeGeometry.map {
+                    let geometryReady = !current.shapePending && (current.liveModel.runtimeGeometry.map {
                         current.liveModel.samplePresentation?.aligns(with: $0)
                             == true
                             && current.videoSession?.bindingIdentity
                                 .geometryRevision == $0.geometryRevision
-                    } ?? false
+                    } ?? false)
                     current.liveModel.reconcilePointerAvailability()
                     if let availability {
                         current.captureReadyCommitted = true
@@ -4669,7 +4752,8 @@ public final class ProductionGUIHostWindowController:
         _ format: LiveSamplePresentationFormat,
         mapping: ProductionVideoSourceMapping,
         videoBindingToken: UUID,
-        windowID: String
+        windowID: String,
+        hasFreshGeometry: Bool = false
     ) {
         guard let state = windows[windowID],
               state.closeLifecycle.acceptsWork,
@@ -4736,7 +4820,7 @@ public final class ProductionGUIHostWindowController:
                 state.observationOverlay = InputObservationOverlay()
                 state.interactionView.geometry = nil
                 applyWindowReservation(state)
-                if state.pendingRotateActionIDs.isEmpty,
+                if !hasFreshGeometry, state.pendingRotateActionIDs.isEmpty,
                    let activationID = state.captureReadyActivationID,
                    let session = state.runtimeSession
                 {
@@ -6011,6 +6095,13 @@ private final class ProductionGUIHostWindowState {
     var automaticProbeSink: ProductionVideoSourcePreviewSink?
     var automaticProbeToken: UUID?
     var boundVideoToken: UUID?
+    var shapePending: Bool {
+        if (videoSession?.shapeGate ?? .clear) != .clear { return true }
+        guard let deferred = pendingLiveResizePresentation?.format,
+              let current = liveModel.samplePresentation else { return false }
+        return abs(deferred.normalizedShape - current.normalizedShape)
+            > LiveSamplePresentationFormat.normalizedShapeTolerance
+    }
     var videoStallRecoveryGate = ProductionVideoStallRecoveryGate()
     var captureGenerationTransitionInFlight = false
     var captureGeometryRefreshPending = false

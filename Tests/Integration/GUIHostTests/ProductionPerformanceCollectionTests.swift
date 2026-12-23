@@ -575,6 +575,93 @@ final class ProductionPerformanceCollectionTests: XCTestCase {
         XCTAssertEqual(format.orientation, .portrait)
     }
 
+    func testCrossPanelPresentationRequiresFreshMatchingGeometryInBothDirections() throws {
+        let binding = VideoBindingIdentity(
+            canonicalUDID: try CanonicalUDID(canonicalString: "M2031-VIDEO-DUAL"),
+            connectionEpoch: 7, sourceID: String(repeating: "a", count: 64),
+            sourceEpoch: 11, geometryRevision: 13
+        )
+        let collector = ProductionVideoObservationCollector(
+            binding: binding, sourceWidth: 1398, sourceHeight: 2034
+        )
+        var sequence: UInt64 = 0
+        func receive(_ width: UInt64, _ height: UInt64, epoch: UInt64 = 11) {
+            sequence += 1
+            collector.receive(
+                sourceID: binding.sourceID, sourceEpoch: epoch, frameSequence: sequence,
+                activeFormatWidth: width, activeFormatHeight: height,
+                delegateMonotonicNanoseconds: sequence * 10_000
+            ) { _ in 0 }
+        }
+        func inside(_ connection: UInt64, _ revision: UInt64) throws -> DisplayGeometryDTO {
+            try DisplayGeometryDTO(
+                connectionEpoch: connection, geometryRevision: revision,
+                logicalHeight: 1878, logicalWidth: 2670, orientation: .landscapeRight
+            )
+        }
+        let outside = try DisplayGeometryDTO(
+            connectionEpoch: 7, geometryRevision: 15,
+            logicalHeight: 2034, logicalWidth: 1398, orientation: .portrait
+        )
+        receive(1398, 2034)
+        receive(2034, 1432)
+        XCTAssertEqual(collector.shapeGate, .isolating)
+        receive(2034, 1432, epoch: 10)
+        receive(2034, 1432)
+        XCTAssertEqual(collector.shapeGate, .isolating)
+        receive(2034, 1432)
+        guard case .stable(let token) = collector.shapeGate else { return XCTFail("missing candidate") }
+        receive(2034, 1432)
+        XCTAssertEqual(collector.shapeGate, .stable(token))
+        XCTAssertNil(collector.confirmShape(token: token, geometry: outside))
+        let inconsistent = try DisplayGeometryDTO(
+            connectionEpoch: 7, geometryRevision: 14,
+            logicalHeight: 1878, logicalWidth: 2670, orientation: .portrait
+        )
+        XCTAssertNil(collector.confirmShape(token: token, geometry: inconsistent))
+        XCTAssertNil(collector.confirmShape(token: token, geometry: try inside(8, 14)))
+        XCTAssertNil(collector.confirmShape(token: token, geometry: try inside(7, 12)))
+        XCTAssertEqual(collector.snapshot().formatRevision, 1)
+        let inner = try inside(7, 14)
+        let opened = try XCTUnwrap(collector.confirmShape(token: token, geometry: inner))
+        XCTAssertEqual(opened.formatRevision, 2)
+        XCTAssertEqual(opened.orientation, .landscape)
+        XCTAssertEqual(collector.snapshot().activeFormatWidth, 2034)
+        XCTAssertTrue(collector.rebindGeometry(inner))
+        XCTAssertNil(collector.confirmShape(token: token, geometry: inner))
+        XCTAssertEqual(collector.shapeGate, .clear)
+        for _ in 1...3 { receive(1398, 2034) }
+        guard case .stable(let fold) = collector.shapeGate else { return XCTFail("missing outer panel") }
+        XCTAssertNil(collector.confirmShape(token: token, geometry: outside))
+        XCTAssertEqual(collector.confirmShape(token: fold, geometry: outside)?.formatRevision, 3)
+        XCTAssertEqual(collector.snapshot().activeFormatHeight, 2034)
+        for _ in 1...3 { receive(2034, 1432) }
+        guard case .stable(let stale) = collector.shapeGate else { return XCTFail("missing new candidate") }
+        collector.stop()
+        XCTAssertNil(collector.confirmShape(token: stale, geometry: try inside(7, 16)))
+        XCTAssertEqual(collector.snapshot().formatRevision, 3)
+    }
+
+    func testAnomalousCropCannotCommitByTimerOrLateReceipt() throws {
+        var tracker = ProductionVideoPresentationTracker(sourceEpoch: 9)
+        let geometry = try DisplayGeometryDTO(
+            connectionEpoch: 7, geometryRevision: 14,
+            logicalHeight: 1878, logicalWidth: 2670, orientation: .landscapeRight
+        )
+        _ = tracker.observe(width: 1398, height: 2034, at: 1)
+        for i in 2...4 { _ = tracker.observe(width: 2034, height: 1432, at: UInt64(i)) }
+        guard case .stable(let old) = tracker.shapeGate else { return XCTFail("missing stable shape") }
+        XCTAssertNil(tracker.commitCandidate(token: old, at: .max))
+        for i in 5...7 { _ = tracker.observe(width: 2034, height: 1000, at: UInt64(i)) }
+        guard case .stable(let crop) = tracker.shapeGate else { return XCTFail("missing crop") }
+        XCTAssertNil(tracker.confirmShape(token: old, geometry: geometry))
+        XCTAssertNil(tracker.confirmShape(token: crop, geometry: geometry))
+        XCTAssertEqual(tracker.observe(width: 1398, height: 2034, at: 8), .unchanged)
+        XCTAssertEqual(tracker.shapeGate, .clear)
+        XCTAssertNil(tracker.confirmShape(token: crop, geometry: geometry))
+        XCTAssertEqual(tracker.current?.formatRevision, 1)
+    }
+
     func testStoppedCollectorCancelsPresentationDeadline() async throws {
         let target = try CanonicalUDID(canonicalString: "M2031-VIDEO-STOP-TIMER")
         let binding = VideoBindingIdentity(

@@ -1,6 +1,7 @@
 package coredevice
 
 import (
+	"context"
 	"os"
 	"reflect"
 	"testing"
@@ -54,14 +55,20 @@ func (s *targetedCaptureStub) InvokeWithDeadline(_ string, input map[string]any,
 }
 
 func TestTargetedCaptureOnlyPublishesForStablePanel(t *testing.T) {
-	for _, name := range []string{"inner", "outer", "switched", "rotated", "missing", "duplicate"} {
+	for _, name := range []string{"inner", "outer", "switched", "rotated", "missing", "duplicate", "cancelled"} {
 		t.Run(name, func(t *testing.T) {
 			service := &targetedCaptureStub{}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			reads := 0
 			b := &Backend{captureInventory: func(time.Time) ([]map[string]any, error) {
 				reads++
 				panels := panelFixture(name != "outer" && !(name == "switched" && reads > 1))
 				switch name {
+				case "cancelled":
+					if reads > 1 {
+						cancel()
+					}
 				case "rotated":
 					if reads > 1 {
 						panels[1]["currentOrientation"] = "rot0"
@@ -80,7 +87,7 @@ func TestTargetedCaptureOnlyPublishesForStablePanel(t *testing.T) {
 			reads = 0
 			payload, path := screenshotRoutePayload(t)
 			payload["captureProviderOrder"] = []any{"coreDevice"}
-			result, err := b.screenshot(payload, time.Now().Add(time.Second))
+			result, err := b.screenshotWithContext(ctx, payload, time.Now().Add(time.Second))
 			data, readErr := os.ReadFile(path)
 			if readErr != nil {
 				t.Fatal(readErr)

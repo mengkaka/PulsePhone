@@ -1914,11 +1914,14 @@ func (backend *Backend) capturePanelScreenshot(ctx context.Context, deadline tim
 		return screenshotCapture{capture: ctx.Err(), stage: "screenshotCaptureOrValidate"}
 	}
 	result := backend.captureCoreDeviceScreenshotWithContext(ctx, deadline, target.id)
-	if result.capture != nil || ctx.Err() != nil {
+	if result.capture != nil {
 		return result
 	}
+	if err := ctx.Err(); err != nil {
+		return screenshotCapture{capture: err, stage: "screenshotCaptureOrValidate", timing: result.timing}
+	}
 	after, err := backend.currentCaptureDisplay(deadline)
-	if err != nil || after != target {
+	if err != nil || after != target || ctx.Err() != nil {
 		return screenshotCapture{capture: errors.New("active display changed"), stage: "screenshotCaptureOrValidate", timing: result.timing}
 	}
 	return result
