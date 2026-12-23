@@ -68,7 +68,7 @@
 | `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
 | `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `resolved` | 2026-12-23 双 Helper 通道隔离已修复，owner 接受现有验证并免除额外真机复验 |
 | `OBS-044` | 同一 Live 会话展开后仍沿用外屏比例 | High | `resolved` | 2026-12-23，同一 Live 内外屏往返、旧手势跨折叠未误投、新手势生效 |
-| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `investigating` | 2026-12-23，内外屏正竖向 CLI、Live 均命中，待再展开复核原横屏落点 |
+| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `resolved` | 2026-12-23，按活动屏选择 HID；内外屏竖向及展开横屏的 Live 首击、CLI 落点通过 |
 | `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `resolved` | 2026-12-23，双屏 Live 开关均捕获活动屏，外屏冷、热启动通过；原单次超时未复现 |
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `resolved` | 2026-12-23，保留左上角与边界裁限回归通过；用户确认折叠不再跳回居中 |
 | `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
@@ -1686,24 +1686,14 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-045：内屏几何就绪后远程点击仍无效
 
-- 状态：`investigating`，High，2026-12-23。合同：PRD §8.4、TRD 01 §7.3、06 §27.1.4。
-- 同 OBS-044 设备。连接 epoch 2/3/4，独立查询成功仍报告 1398×2034 portrait，展开后 Live 为横向，持续 `Controls awaiting geometry`；非单纯旧缓存。现有 helper 仅认唯一内建 primary。
-- 计划与关闭：核实活动显示、方向和 HID 目标；歧义不猜，验证折叠和展开时的 GUI/CLI 准确落点、换屏旧输入失效及普通单屏回归。2026-12-23 只读 Helper 真机探针：外屏 primary=true/active=false，内屏 primary=false/active=true，rot90，nativeSize 1878×2670。`fe97781` 后按唯一活动内建屏取几何，Helper 真机已返回 landscapeRight 2670×1878；歧义/外接屏/单屏回归通过。实现 `e38c63d`、`2b4c2f2`。`9b02a38` 已验证仅在交互几何和视频一致后才启用坐标，不能据此断言 HID 命中内屏。
-- 2026-12-23 同 OBS-044 开发包。计算器内屏 Live 点 7 无效，真机手点 8 可见；外屏 CLI 点 9、3，Live 点 7、5、1，真机显示 893,751。再展开后，活动内屏 `landscapeRight` 2670×1878，重新识别数字 7，CLI acknowledged、Live 记录 p0/p1，均无输入。两次点击前后 PNG SHA-256 均为 `3008c538bed6bff1def0206bd9d7640eb1d5be46b7718654ce2958363e287f75`。普通点击使用 Universal HID，不能从边缘手势的 Indigo target 推断原因。单次 `rotate --direction left` 回报 landscapeLeft，但实际仍 landscapeRight（visibleOrientationConfirmed=false）。
-- 2026-12-23 同包同窗口，物理旋转后视频 1432×2034，活动内屏 `rot180`（portraitUpsideDown，1878×2670），并非外屏成功时的 `rot0`。截图 2007×2853，Element 24 个元素、未降级。以新坐标 CLI 点 7 收到 acknowledged，Live 鼠标点 3 有 p0/p1；前后截图 SHA-256 均为 `009105fa74179f5204dfaeabf0ebf11c5f8d83330c0c537ffee9d183b46a194b`，计算器仍为 893,751。仅排除横屏独有故障；不能据此断言发往外屏。
-- 2026-12-23 同包同窗口，活动内屏 `rot0` 与外屏成功时方向相同。Element revision 63、portrait 1878×2670，2007×2853 标注图 24 元素未降级，目视与 Live 计算器一致。CLI 按新坐标点 7 acknowledged，Live 点 3 出现 Touch unavailable；点击前后读数 893,751，PNG SHA-256 均为 `7cf28e7a8b2731158443ee7727b7280bf5d9d8952f205e2cf21fc333d068fb35`。CLI 无效不局限于旋转投影；Live 本次只有 p0，18 ms 后 `streamOpen/capabilityUnavailable`，无 p1，不能算作已发送。GUI 最后记录采用 revision 62 portraitUpsideDown，未见随后同宽高的正竖向更新。
-- 2026-12-23 直立、展开且内屏 rot0，`2b4c2f2` 同源 Go Helper 独立新建连接（临时 `go test -overlay`，非 packaged 验收）。Element revision 66 重新定位 7，直接调用 `Backend.touch`，按下 110 ms 后释放，`coredevice.normalTouch` acknowledged。前后仅中心圆点区域 2654 像素变化，目视读数仍 893,751；调用后 PNG SHA-256 `cfc596e70140f103317a90d4898433e40b6366377c9a2dd1a2366c24330f1c80` 与只做旋转的新连接截图完全相同。无需经过 GUI 或复用旧 HID 连接也能复现，尚不能断言投往哪块屏。
-- 2026-12-23 根因：Duo 同时提供两个内建 touchscreen。按 HID displayUUID 对照活动面板 uniqueId，原 CLI 和 Live 固定的 257 实为非活动外屏；本次内屏为 258。独立 Helper 只改目标，正竖屏点 7（110 ms），计算器 893,751 → 8,937,517，截图 SHA-256 `86cd6879caea722e6be35876f0f3b56e3878aedeb2bbee67159275b512aa24ec`，已目视复核。合同 `56c6855`。
-- 2026-12-23 实现：多内建屏按活动屏标识和投影几何选择唯一触控服务，单手势固定至释放。Live 开流冲突丢弃旧队列，复用当前 capture activation 刷新，不重放。`go test ./...` 及 Swift 定向 5 项通过（`build/duo-target-{go,swift}.log`），覆盖乱序/缺失/重复目标、换屏释放、单屏快路径、同尺寸反转拒绝与下一手势。下一步：完整检查及新包 GUI/CLI 实体落点、跨屏验证。
-- 2026-12-23 `79999ff`：实体只读匹配 4 次 5.85–6.82 ms，反向同尺寸拒绝；`go test -race` 显示/目标定向三轮通过，单屏用自动化覆盖。第一次 `make check` 继承私有截图 shell 的 umask 077 导致 4 个权限反例失败；恢复 022 后原样单跑及完整 `make check` 通过（Swift 主轮 1110 通过、5 跳过；`build/duo-hid-{permissions,check2,race,read}.log`）。
-- 2026-12-23 同提交干净包 0.2.4 (6)，Live 关闭，Duo 内屏 rot0：Element 22 元素，CLI 点 3 后 8,937,517 → 89,375,173（设备 PNG `4158f620a45c0926a9b82552fcd828d2de9ad300866e1b92135e300e6e4136da`）。同源开发包 (8) `1962aabdedc89ee25d3374036892b14d86460e9bd18b313d2bb74261b005ca13` 深度签名、44 项入口、packaged Runtime health 通过。绑定后 Live 鼠标点 C、7、2、6，独立截图目视 0 → 7 → 726，4 次独立 p0/p1 共用 executorGeneration 2；CLI 再点 5，目视 7,265。7 和 7,265 的设备 PNG 分别为 `0c2dffdd63568b99b8f3d87146712948b9ac381c66a1972e7e9c66817c445895`、`68ae1c609949e6bec0c6c6188d01f31973b38b4e197b3b4bb56978be31ff2d42`。下一步：合并 OBS-047 的实体测试窗口，换屏中断手势并核实外屏和再展开内屏 GUI/CLI。
-- 2026-12-23 `53bcaa4` 干净开发包 0.2.4 (9) `c60bc25fff7e8e986772f9a1bcab9e15ff566e5b6cfd5e6765bbead2d6e7fe5b`，深度签名及 44 项入口通过。内屏同一 Live 的 sourceEpoch 4 / connectionEpoch 1，视频与交互几何依次 portrait → landscapeRight → portrait（revision 1→2→3）。回正后计算器 Live 点 4（p0→p1 19.45 ms），设备截图读数 4，CLI 点 8 后读数 48，设备 PNG 分别为 `9a375d742802bd677a522236fbad1936ab91c7390c6c696ba95cfde812b77bb8`、`0925afe9bba37f621f70bb43f2b06d670052c79c8710b0b5e0e98cd4d30d91c2`。下一步：保留此 Live，按住空白区域跨折叠，复核旧输入失效及新外屏落点。
-- 2026-12-23 `53bcaa4` 同 OBS-044，折叠后 Xcode 外屏 active/rot0，内屏 inactive。设备截图目视 48（`12f65f55c37892e68227c6656dccf36bc3728f923b3156c5eef02833407c14ef`）；同窗第一次鼠标点 7 → 487（`9d1f40037bde14c1abcf45fb10c26edad46529c4f586b07a871cad57d6fc2cce`），前后两个独立流同为 executorGeneration 2；CLI 按 Element 坐标点 3 → 4,873（`c703fb48fa482cc41347697735ccaa6f175ff46e063caa6536150967c9f780fc`）。关闭 Live 后 CLI 点 6 → 48,736（`d94f056743091fc2129f7288840dd72ef379c14bee8efc4342bf17224a3263cf`）。下一步：外屏重新打开同包，人工展开至原故障横屏，复核同一窗口首击及 CLI 真实落点。
+- 状态：`resolved`，High，2026-12-23。PRD §8.4、TRD 01 §7.3、06 §27.1.4。原几何误认 primary；改用活动屏后，Universal HID 仍固定向外屏服务 257 发送，内屏实际为 258。单改目标即可命中。`fe97781`、`e38c63d`、`2b4c2f2` 修正几何；`56c6855`、`79999ff` 要求多内建屏按活动面板 uniqueId 匹配唯一 displayUUID 并核对投影，每个手势绑定到释放，歧义或过期拒绝，Live 刷新但不重放。
+- `79999ff` 的 `make check`、Go race 及 Swift 回归通过，覆盖单屏快路径、缺失/重复目标、同尺寸反转、换屏释放与新手势。单屏为自动化覆盖。Duo 实体跨屏结果及 `53bcaa4` 开发包 0.2.4 (9) 完整标识见 OBS-044。内屏 rot0 回正后 Live 点 4 → 4，CLI 点 8 → 48；折叠后同窗鼠标点 7 → 487，CLI 点 3 → 4,873，关窗后 CLI 点 6 → 48,736（设备 PNG `d94f056743091fc2129f7288840dd72ef379c14bee8efc4342bf17224a3263cf`）。
+- (9) 外屏重开 Live 后不再重开，sourceEpoch 4，外屏竖向 → 外屏横向 → 内屏横向 2034×1432，Xcode 内屏 active/rot90；交互 landscapeRight 2670×1878、revision 4。首次鼠标点 7 前未运行 Element，设备截图确认 48,736 → 487,367（SHA-256 `9e4feb529deb957beaca30fc5d541ccb4b64dfa0f67606570772311ef78ab8cc`），与 Element 源图一致。CLI 按新坐标点 2 → 4,873,672（`acc7b1757c1b1bd5fb34526dd0d9207e253cc4cbf64d25ebe12aed7f2156d3f5`）；关闭 Live 和测试宿主后 CLI 点 7 → 48,736,727（`13dd8fad7b87d09409511b731c82b75512eeb89beb81a44eacb30586fa67595b`），截图与再次识别读数一致。未以回执代替实际落点。
 
 ## OBS-046：展开时截图全黑且 Element 返回空结果
 
 - 状态：`resolved`，High，2026-12-23。PRD screenshot、TRD 06、09。原 DVT 默认目标返回黑屏、0 元素。`fe97781`、`e38c63d`、`2b4c2f2`、`9b02a38` 多内建屏改用显式活动屏 CoreDevice 捕获，校验捕获前后身份和几何；不按像素判黑。单屏、合法黑图、换屏取消和过期几何回归通过。
-- 0.2.4 (4) 内屏横向 2853×2007，Live 开时计算器 22 元素，关时桌面三次 51 元素（5.70–6.74 s）；(6)/(8) 内屏竖向 2007×2853，关/开 22/23–24 元素。`53bcaa4` (9) 外屏 1398×2034，Live 开/关均 21 元素、未降级（3.66/3.95 s），目视图与读数匹配。关窗后另做直接冷、热启动 5.57/3.56 s，均 22 元素、三引擎成功、识别到 48,736，热态源图与 OBS-045 末次设备 PNG 同哈希。
+- 0.2.4 (4) 内屏横向 2853×2007，Live 开时计算器 22 元素，关时桌面三次 51 元素（5.70–6.74 s）；(6)/(8) 内屏竖向 2007×2853，关/开 22/23–24 元素。`53bcaa4` (9) 外屏 1398×2034，Live 开/关均 21 元素、未降级（3.66/3.95 s），目视图与读数匹配。关窗后另做直接冷、热启动 5.57/3.56 s，均 22 元素、三引擎成功、识别到 48,736，热态源图与 OBS-045 外屏 48,736 的设备 PNG 同哈希。再次展开至内屏横向，Live 开/关 `--format both` 均为 CoreDevice 2853×2007，20/19 元素、4.25/3.31 s，未降级。数字 9、6、3 有框但未返回可选 label，不代表所有按键文字均可识别。
 - 范围：解决错误目标引起的黑图与空结果。首次内屏 executionTimeout 未复现，根因未定；另曾在 Live 未就绪时报 deviceNotFound、旋转中拒绝发布、OmniParser 分支超时后合法降级。未放宽预算或把降级算作完整成功。若稳定状态再现整次超时，保留阶段耗时另行定位。
 
 ## OBS-047：Live 窗口在旋转或换屏后跳回屏幕中央
