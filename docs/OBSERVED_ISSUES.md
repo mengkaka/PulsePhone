@@ -1700,6 +1700,7 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 2026-12-23 实现：多内建屏按活动屏标识和投影几何选择唯一触控服务，单手势固定至释放。Live 开流冲突丢弃旧队列，复用当前 capture activation 刷新，不重放。`go test ./...` 及 Swift 定向 5 项通过（`build/duo-target-{go,swift}.log`），覆盖乱序/缺失/重复目标、换屏释放、单屏快路径、同尺寸反转拒绝与下一手势。下一步：完整检查及新包 GUI/CLI 实体落点、跨屏验证。
 - 2026-12-23 `79999ff`：实体只读匹配 4 次 5.85–6.82 ms，反向同尺寸拒绝；`go test -race` 显示/目标定向三轮通过，单屏用自动化覆盖。第一次 `make check` 继承私有截图 shell 的 umask 077 导致 4 个权限反例失败；恢复 022 后原样单跑及完整 `make check` 通过（Swift 主轮 1110 通过、5 跳过；`build/duo-hid-{permissions,check2,race,read}.log`）。
 - 2026-12-23 同提交干净包 0.2.4 (6)，Live 关闭，Duo 内屏 rot0：Element 22 元素，CLI 点 3 后 8,937,517 → 89,375,173（设备 PNG `4158f620a45c0926a9b82552fcd828d2de9ad300866e1b92135e300e6e4136da`）。同源开发包 (8) `1962aabdedc89ee25d3374036892b14d86460e9bd18b313d2bb74261b005ca13` 深度签名、44 项入口、packaged Runtime health 通过。绑定后 Live 鼠标点 C、7、2、6，独立截图目视 0 → 7 → 726，4 次独立 p0/p1 共用 executorGeneration 2；CLI 再点 5，目视 7,265。7 和 7,265 的设备 PNG 分别为 `0c2dffdd63568b99b8f3d87146712948b9ac381c66a1972e7e9c66817c445895`、`68ae1c609949e6bec0c6c6188d01f31973b38b4e197b3b4bb56978be31ff2d42`。下一步：合并 OBS-047 的实体测试窗口，换屏中断手势并核实外屏和再展开内屏 GUI/CLI。
+- 2026-12-23 `53bcaa4` 干净开发包 0.2.4 (9) `c60bc25fff7e8e986772f9a1bcab9e15ff566e5b6cfd5e6765bbead2d6e7fe5b`，深度签名及 44 项入口通过。内屏同一 Live 的 sourceEpoch 4 / connectionEpoch 1，视频与交互几何依次 portrait → landscapeRight → portrait（revision 1→2→3）。回正后计算器 Live 点 4（p0→p1 19.45 ms），设备截图读数 4，CLI 点 8 后读数 48，设备 PNG 分别为 `9a375d742802bd677a522236fbad1936ab91c7390c6c696ba95cfde812b77bb8`、`0925afe9bba37f621f70bb43f2b06d670052c79c8710b0b5e0e98cd4d30d91c2`。下一步：保留此 Live，按住空白区域跨折叠，复核旧输入失效及新外屏落点。
 
 ## OBS-046：展开时截图全黑且 Element 返回空结果
 
@@ -1708,6 +1709,7 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 计划与关闭：核实 provider 与显示选择，不以黑色像素判失败；验证 Live 开/关、内外屏真实截图与 Element 匹配，合法黑图及单屏回归。2026-12-23 只读 Helper 真机探针：DVT、CoreDevice 默认目标及 AXAudit 均全黑，显式内屏 uniqueId 返回 2853×2007 非黑 PNG（`86bdd49f7e07945cf921a9ed2fbea3aa231f32c4492957494e57d0d13dfc1617`），与内屏 bounds 一致。`fe97781` 后多内建屏使用单独 CoreDevice 计划并复核目标；`go test ./...` 通过。新 Helper 真机 `TestDisplayInventoryAndCaptureProbe` 两次通过，PNG `054937076a914260ca7ea5434603cb586e299dfa5c8749711d90112a63e1414d` 2853×2007，目视确认横向 App 资源库，临时文件已删除。实现 `e38c63d`。新工作树首次未构建 Go Helper，`make build-go` 后 RuntimeAssembly 114 项中 109 通过、5 跳过（`build/duo-runtime.log`）。`2b4c2f2` 增加捕获完成时取消检查；`9b02a38` 模拟 Helper 集成验证 Element 更新上一块屏的过期几何，单次 CoreDevice 成功且无 fallback（`build/duo-extra.log`）。
 - 2026-12-23 同 OBS-044 开发包。Live 关闭，内屏桌面截图正常，首次 `element.snapshot --format both` 报 executionTimeout；重启 Runtime 后先截图再识别 6.29s、热态 5.70s、直接冷启 6.74s，均 51 元素，原超时原因未知。Live 绑定后计算器外屏 1398×2034（19 元素，3.29s），再展开 2853×2007（22 元素，3.27s），均 coreDevice、未降级，标注图和当前屏一致。再展开的截图与 Element 源哈希相同，见 OBS-045。下一步：保留当前会话至换屏验证结束，再补外屏 Live 关闭下的截图与 Element 并记录超时情况。
 - 2026-12-23 `79999ff` 同 OBS-045，内屏 Live 关/开均 2007×2853、coreDevice、未降级，Element 4.65 s / 3.73–4.19 s。Live 刚返回 opened、视频未完成绑定时一次 screenshot 报 deviceNotFound；Runtime full 后成功，726 时 PNG 和 Element 源图哈希均为 `f36882c40916d2117ea550f854c84cdcf0935070897b1f428e49f4d8fc7d21ee`。与之前 Element 超时不是同一报错，尚无持续故障证据。剩余外屏关闭 Live 验证不变。
+- 2026-12-23 `53bcaa4`：Element 分析期间真机两次旋转，返回 capabilityUnavailable，未发布过期结果。稳定后同会话 revision 3、内屏标注 2007×2853，计算器读数与界面一致；连续识别见 OmniParser 分支达 8 秒上限（一次 8007 ms），Vision 与 AppleRegion 仍生成 14 元素，degraded=true。属于 TRD 09 部分成功，不是之前的整次 executionTimeout，不据此推断原超时根因。保留现有 endpoint 和预算。
 
 ## OBS-047：Live 窗口在旋转或换屏后跳回屏幕中央
 
@@ -1715,6 +1717,7 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 用户复现：窗口拖到桌面左上角后展开 Duo，尺寸正确但窗口回到屏幕中央；横竖屏切换也会发生。`v0.2.4` (`ecba544`) 已存在：`ProductionGUIHost.applyWindowReservation` 使用 `windowFrame(for:window:)`，每次按 visibleFrame.midX/midY 重新居中，未区分首次放置与后续尺寸调整。
 - 2026-12-23 合同：仅首次居中，后续保持窗口左上角，超出当前屏幕可用区域时仅作必要平移。下一步：在 windowed reservation 保留左上角，回归普通横竖屏、Duo 双向换屏、边界和多显示器，验证画布比例、用户调整的尺寸和全屏行为不退化。
 - 2026-12-23 合同 `02488a7`，实现仅首次居中；先读当前 frame 再更新 minimum，保持 (minX, maxY)，复用已有逐轴边界限制，不在 fullscreen 或 live resize 期间设置 frame。负坐标屏、双向尺寸、边界、重复应用及真实 AppKit 窗口移至左上角后转横屏通过，GUIHost 230 项通过（`build/duo-position{,-gui}.log`）。下一步：结合 OBS-045 新开发包真机切换检查位置与触控。
+- 2026-12-23 `53bcaa4` 已在同 OBS-045 的 (9) 包观察到竖→横→竖，视频和几何自动更新。已拖动窗口准备换屏；尚未用实体折叠确认左上角位置不变。
 
 ## OBS-048：Duo 展开时旋转命令未改变活动屏方向
 
