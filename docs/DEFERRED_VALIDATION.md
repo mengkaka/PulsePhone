@@ -60,6 +60,7 @@ deferred -> ready -> verifying
 | `DV-017` | Go helper 迁移的能力与外部分发闭环 | Python-to-Go P0/P1 package closure | `deferred` | 提供受控签名IPA/profile、legacy/modern设备、personalized资产/TSS窗口、实体reconnect与外部分发环境 |
 | `DV-018` | 0.2.4全局生产包在iOS18.7.8的前台覆盖安装与Lock补验 | Exact candidate device acceptance | `deferred` | 00008101-000928EC3E38001E重新出现在USB列表且可运行ENV Probe |
 | `DV-019` | 高位ECID设备在正式包上的`device prepare` | Extended device validation | `deferred` | 提供一台`UniqueChipID`高位（无符号值不小于2^63）的iOS 17+ USB设备 |
+| `DV-020` | iPad目标兼容矩阵：`devices`、显式`--udid`与全部Product Action | Target compatibility / device class extension | `deferred` | 提供一台可解锁并通过USB连接的iPad，并记录exact model/productType与iPadOS build |
 
 ## 4. 暂缓项
 
@@ -286,3 +287,12 @@ Default Product Delivery的上一阶段实施台账已经封存。本文所有�
 - 当前精确范围：用正式packaged candidate执行`PulsePhone device prepare --udid <高位ECID设备> --json`，不得因`personalization ECID`失败；若出现后续失败，记录新的typed root cause并创建或关联OBS。
 - 已有但不替代的证据：源码`a231318`的高位、正常和无效ECID Go回归通过；2026-08-25从源码编译的CoreDevice helper在该设备完成`queryMounted`与`warmGeneration`。不得写成打包版本已验证。
 - 恢复条件/步骤：提供一台高位ECID的iOS 17+ USB设备并解锁，核对`version`与exact candidate后执行上述命令，保存envelope、source与hash后标记`verified`。
+
+### DV-020 iPad目标兼容矩阵
+
+- 状态：`deferred`；执行事实：`notTested`，不是通过，也不是已复现的失败。来源：PRD 6.3与TRD 01 §3.1/§7.2把iPad纳入`targetCompatibleDeviceClasses = [iPhone, iPad]`；没有任何iPad型号或iPadOS build被验证过，iPad上的每个Product Action都是`notTested`。
+- 合同引用：PRD 6.3、6.6、7.3；TRD 01 §3.1、§7.2、§7.4；`deviceListResult.v1` result schema与`target.v1` details schema。
+- 当前精确范围：在一台USB iPad上用exact candidate依次执行`PulsePhone devices --json`（iPad以`deviceClass: "iPad"`列出，没有`supported`字段）、只有iPad连接时省略`--udid`的`device info --json`（必须返回`noDeviceConnected`，不得静默选中iPad）、`device info --udid <iPad> --json`，再按Command Matrix逐项执行全部Product Action并记录每项结果；同时覆盖iOS 14～16 legacy route与iOS 17+ modern route，以及screenshot、launch等依赖DDI能力的typed error边界。
+- 已有但不替代的证据：源码级回归（`AvailabilityTests`、`DeviceTargetSelectionTests`、`LocalDeviceQueryTests`）只证明compatibility evaluator接受iPad、默认选择不选iPad、显式`--udid`可以绑定iPad；它们不构成任何iPad上的command evidence。
+- 已知边界：performance evidence schema固定`deviceClass`为`iPhone`，iPad live session的性能证据当前不可表达；`ReleaseCandidateInput.configuration.v1.json`与全部released capability继续只声明`iPhone`。
+- 恢复条件/步骤：提供一台可解锁的USB iPad，记录exact model/productType与iPadOS build，核对`version`与exact candidate后执行上述矩阵，保存envelope、source与hash。每项Product Action按结果记录为`verified`，失败则保存可信证据、创建或关联OBS并改为`convertedToIssue`。验证通过前，README、PRD和任何发布声明不得写成“支持iPad”。

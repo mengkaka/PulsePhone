@@ -5,6 +5,8 @@ PulsePhone is a macOS 14+ command-line and live-control client for USB-connected
 
 Use PulsePhone on supported iPhones without installing Xcode. It does not install or depend on WebDriver or an XCTest Runner.
 
+iPads can be connected, listed by `PulsePhone devices`, and targeted explicitly with `--udid`, but they are unverified: no iPad model or iPadOS build has been tested, every command on an iPad is unverified, and an iPad is never selected as the default target. When only an iPad is attached, a command without `--udid` fails with `noDeviceConnected` instead of switching to the iPad.
+
 ## Public Contract
 
 - Command matrix: `command-matrix.v19-20261014`
