@@ -437,7 +437,7 @@ Helper 以 `catalogRevision + catalogCanonicalSHA256 + assetContentManifestSHA25
 解析键；Runtime 先校验该 asset 仍属于 job snapshot，Helper 再在 trusted DeveloperImages root 下打开
 对应内容目录的固定 role，使用 openat+O_NOFOLLOW、fstat owner/type/size 并重复 SHA-256。禁止
 Client/user path、archiveRelativePath、absolute path、arbitrary relative path、URL 和 catalog override。
-任一层失败返回 `developerImageIntegrityFailed`。
+任一层失败返回 `developerImageIntegrityFailed`。带资产引用的 classic mount 与 personalized 请求在打开设备服务前校验快照及内容清单；独立的已挂载查询及不依赖资产的探测保持原入口。
 
 ### 17.4 mounted state
 
