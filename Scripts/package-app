@@ -698,15 +698,20 @@ def seal_app_bundle(
     app: Path,
     configuration: dict[str, Any],
     signing_identity: str,
+    *,
+    reused_helpers: frozenset[str] = frozenset(),
+    sign_runtime: bool = False,
 ) -> None:
     bundle_identifier = configuration.get("bundleIdentifier")
     require(isinstance(bundle_identifier, str) and bundle_identifier, "bundle signing identifier")
     runtime = app / "Contents/Helpers/PulsePhoneRuntime"
-    if signing_identity != "-":
+    if (sign_runtime or signing_identity != "-") and runtime.name not in reused_helpers:
         run(bundle_codesign_arguments(
             signing_identity, f"{bundle_identifier}.runtime", runtime
         ))
     for name in ("PulsePhoneDirectHelper", "PulsePhoneCoreDeviceHelper"):
+        if name in reused_helpers:
+            continue
         helper = app / "Contents/Helpers" / name
         run(bundle_codesign_arguments(
             signing_identity, f"{bundle_identifier}.{name}", helper
@@ -719,6 +724,11 @@ def seal_app_bundle(
         and code_resources.stat().st_size > 0,
         "outer app CodeResources seal",
     )
+    verify_seal(app)
+
+
+def verify_seal(app: Path) -> None:
+    runtime = app / "Contents/Helpers/PulsePhoneRuntime"
     run(["/usr/bin/codesign", "--verify", "--strict", str(runtime)])
     for name in ("PulsePhoneDirectHelper", "PulsePhoneCoreDeviceHelper"):
         run(["/usr/bin/codesign", "--verify", "--strict", str(app / "Contents/Helpers" / name)])
@@ -917,9 +927,10 @@ def process_snapshot() -> list[ProcessIdentity]:
 
 def staging_gui_host_processes(
     processes: Iterable[ProcessIdentity] | None = None,
+    staging: Path = STAGING,
 ) -> list[ProcessIdentity]:
     expected = str(
-        STAGING / "PulsePhone.app/Contents/MacOS/PulsePhone"
+        staging / "PulsePhone.app/Contents/MacOS/PulsePhone"
     ) + " --gui-host"
     snapshot = process_snapshot() if processes is None else list(processes)
     return [
@@ -930,8 +941,9 @@ def staging_gui_host_processes(
 
 def staging_owned_processes(
     processes: Iterable[ProcessIdentity] | None = None,
+    staging: Path = STAGING,
 ) -> list[ProcessIdentity]:
-    prefix = str(STAGING / "PulsePhone.app") + "/"
+    prefix = str(staging / "PulsePhone.app") + "/"
     snapshot = process_snapshot() if processes is None else list(processes)
     return [
         process for process in snapshot
@@ -939,13 +951,13 @@ def staging_owned_processes(
     ]
 
 
-def require_staging_inactive() -> None:
-    active = staging_owned_processes()
+def require_staging_inactive(staging: Path = STAGING) -> None:
+    active = staging_owned_processes(staging=staging)
     require(
         not active,
         "active staging process prevents publication "
         f"(pids={','.join(str(item.pid) for item in active)}); "
-        "use Scripts/dev-rebuild-live",
+        "stop this bundle first; use Scripts/dev-rebuild-live for development",
     )
 
 
@@ -988,18 +1000,22 @@ def write_candidate(objects_root: Path, candidate: dict[str, Any]) -> Path:
     return destination
 
 
-def publish_staging(source_app: Path) -> Path:
-    require_staging_inactive()
-    STAGING.mkdir(parents=True, exist_ok=True, mode=0o700)
-    destination = STAGING / "PulsePhone.app"
-    backup = STAGING / ".PulsePhone.app.previous"
-    if backup.exists():
-        shutil.rmtree(backup)
-    if destination.exists():
-        os.replace(destination, backup)
-    os.replace(source_app, destination)
-    if backup.exists():
-        shutil.rmtree(backup)
+def publish_staging(source_app: Path, staging: Path = STAGING) -> Path:
+    require_staging_inactive(staging)
+    staging.mkdir(parents=True, exist_ok=True, mode=0o700)
+    require(staging.is_dir() and not staging.is_symlink(), "unsafe staging directory")
+    destination = staging / "PulsePhone.app"
+    require(not destination.is_symlink(), "unsafe staging destination")
+    with tempfile.TemporaryDirectory(dir=staging, prefix=".previous-") as directory:
+        backup = Path(directory) / destination.name
+        if destination.exists():
+            os.replace(destination, backup)
+        try:
+            os.replace(source_app, destination)
+        except OSError:
+            if backup.exists():
+                os.replace(backup, destination)
+            raise
     return destination
 
 

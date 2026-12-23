@@ -12,18 +12,21 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Iterable
 
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGING_APP = ROOT / "build/staging/PulsePhone.app"
+DEV = ROOT / "build/dev"
+STAGING_APP = DEV / "PulsePhone.app"
 STAGING_EXECUTABLE = STAGING_APP / "Contents/MacOS/PulsePhone"
 STAGING_RUNTIME = STAGING_APP / "Contents/Helpers/PulsePhoneRuntime"
 TEMPORARY_BASE = Path("/tmp") / f"pulsephone-{os.geteuid()}"
+PACKAGE_PATH = ROOT / "Scripts/package-app"
 PACKAGE = runpy.run_path(
-    str(ROOT / "Scripts/package-app"),
+    str(PACKAGE_PATH),
     run_name="pulsephone_package_app",
 )
 PackagingError = PACKAGE["PackagingError"]
@@ -86,11 +89,11 @@ def process_snapshot() -> list[Any]:
 
 
 def staging_gui_hosts(processes: Iterable[Any] | None = None) -> list[Any]:
-    return PACKAGE["staging_gui_host_processes"](processes)
+    return PACKAGE["staging_gui_host_processes"](processes, DEV)
 
 
 def staging_owned_processes(processes: Iterable[Any] | None = None) -> list[Any]:
-    return PACKAGE["staging_owned_processes"](processes)
+    return PACKAGE["staging_owned_processes"](processes, DEV)
 
 
 def descendants(roots: Iterable[Any], processes: Iterable[Any]) -> list[Any]:
@@ -167,16 +170,31 @@ def related_processes(
     processes: Iterable[Any],
 ) -> list[Any]:
     snapshot = list(processes)
-    result = list(hosts) + descendants(hosts, snapshot)
-    manifest = load_helper_manifest(target_paths(canonical_udid)["helperManifest"])
+    suffix = " --canonical-udid " + canonical_udid
+    expected = str(STAGING_RUNTIME) + suffix
+    runtimes = [item for item in snapshot if item.user_id == os.geteuid()
+                and item.command.endswith("/PulsePhoneRuntime" + suffix)]
+    require(len(runtimes) <= 1 and all(item.command == expected for item in runtimes),
+            "target already owned by a different Runtime")
+    paths = target_paths(canonical_udid)
+    manifest = load_helper_manifest(paths["helperManifest"])
+    if not runtimes:
+        require(lock_is_free(paths["runtimeLock"]) and lock_is_free(paths["bootstrapLock"]),
+                "target Runtime ownership unresolved")
+        if manifest is not None:
+            helpers = manifest.get("helpers")
+            require(isinstance(helpers, list) and helpers and all(
+                isinstance(h, dict) and Path(h.get("executablePath", "")).parent == STAGING_RUNTIME.parent
+                for h in helpers), "stale manifest outside dev bundle")
+        else:
+            require(not paths["runtimeSocket"].exists(), "target socket ownership unresolved")
+    elif manifest is not None:
+        require(manifest.get("runtimePID") == runtimes[0].pid,
+                "target manifest does not belong to this dev Runtime")
+    result = list(hosts) + runtimes + descendants(runtimes, snapshot)
     if manifest is not None:
-        manifest_pids = {manifest.get("runtimePID")}
-        helpers = manifest.get("helpers", [])
-        if isinstance(helpers, list):
-            manifest_pids.update(
-                item.get("pid") for item in helpers if isinstance(item, dict)
-            )
-        result.extend(item for item in snapshot if item.pid in manifest_pids)
+        helper_pids = {h.get("pid") for h in manifest.get("helpers", []) if isinstance(h, dict)}
+        result.extend(item for item in staging_owned_processes(snapshot) if item.pid in helper_pids)
     unique: dict[tuple[int, str, str], Any] = {}
     for item in result:
         unique[process_key(item)] = item
@@ -204,6 +222,10 @@ def scoped_staging_processes(
     return hosts, related
 
 
+class CapabilityPreparing(DevRebuildLiveError):
+    pass
+
+
 def run_product_cli(
     executable: Path,
     arguments: list[str],
@@ -227,9 +249,13 @@ def run_product_cli(
         exitCode=completed.returncode,
         stderr=completed.stderr.strip(),
     )
-    require(completed.returncode == 0, f"product CLI failed: {' '.join(arguments)}")
     value = json.loads(completed.stdout)
-    require(isinstance(value, dict) and value.get("ok") is True, "product CLI result")
+    require(isinstance(value, dict), "product CLI result")
+    if completed.returncode or value.get("ok") is not True:
+        code = value.get("error", {}).get("code", "unknown")
+        if arguments[0] == "live" and code == "capabilityPreparing":
+            raise CapabilityPreparing("Live capability preparing")
+        raise DevRebuildLiveError(f"product CLI failed: {arguments[0]} ({code})")
     return value
 
 
@@ -324,7 +350,11 @@ class LiveRebuildOrchestrator:
                 os.kill(host.pid, signal.SIGTERM)
         wait_for_process_exit(hosts, 10.0)
 
-        if STAGING_EXECUTABLE.exists():
+        runtime_command = str(STAGING_RUNTIME) + " --canonical-udid " + self.canonical_udid
+        # Recheck after host exit. Only the CLI may recover a stale dev manifest.
+        scoped_staging_processes(self.canonical_udid, process_snapshot())
+        if (any(item.command == runtime_command and process_is_current(item, process_snapshot())
+                for item in related) or target_paths(self.canonical_udid)["helperManifest"].exists()):
             stop = run_product_cli(
                 STAGING_EXECUTABLE,
                 ["stop", "--udid", self.canonical_udid],
@@ -335,8 +365,7 @@ class LiveRebuildOrchestrator:
                 disposition in {"alreadyStopped", "stopped"},
                 "Runtime stop disposition",
             )
-        elif related:
-            raise DevRebuildLiveError("staging executable missing for active processes")
+
 
         wait_for_cleanup(self.canonical_udid, related, 20.0)
         require(not staging_gui_hosts(), "staging GUIHost restarted during cleanup")
@@ -347,15 +376,23 @@ class LiveRebuildOrchestrator:
         )
 
     def launch_and_wait_ready(self) -> dict[str, Any]:
-        launch = run_product_cli(
-            STAGING_EXECUTABLE,
-            ["live", "--udid", self.canonical_udid],
-            15.0,
-        )
+        deadline = time.monotonic() + self.ready_timeout_seconds
+        # A preparing response is pre-admission. Never retry accepted or unknown outcomes.
+        for delay in (0.5, 1.0, 2.0, 4.0, None):
+            try:
+                launch = run_product_cli(
+                    STAGING_EXECUTABLE, ["live", "--udid", self.canonical_udid],
+                    min(15.0, max(0.1, deadline - time.monotonic())),
+                )
+                break
+            except CapabilityPreparing:
+                if delay is None or time.monotonic() + delay >= deadline:
+                    raise
+                log_event("retryLivePreparation", delaySeconds=delay)
+                time.sleep(delay)
         disposition = launch.get("result", {}).get("disposition")
         require(disposition in {"focused", "opened"}, "Live launch disposition")
 
-        deadline = time.monotonic() + self.ready_timeout_seconds
         while time.monotonic() < deadline:
             projection = self.ready_projection()
             if projection is not None:
@@ -435,11 +472,11 @@ def self_test() -> dict[str, Any]:
         "UDID domain hash",
     )
     fake = PACKAGE["parse_process_snapshot"](
-        "101 1 101 501 Mon Jul 27 10:23:52 2026 "
+        f"101 1 101 {os.geteuid()} Mon Jul 27 10:23:52 2026 "
         + str(STAGING_EXECUTABLE) + " --gui-host\n"
-        "102 101 101 501 Mon Jul 27 10:23:53 2026 "
+        f"102 101 101 {os.geteuid()} Mon Jul 27 10:23:53 2026 "
         + str(STAGING_RUNTIME) + " --canonical-udid " + process_target + "\n"
-        "103 102 103 501 Mon Jul 27 10:23:54 2026 "
+        f"103 102 103 {os.geteuid()} Mon Jul 27 10:23:54 2026 "
         + str(STAGING_APP / "Contents/Helpers/PulsePhoneCoreDeviceHelper")
         + " --runtime-epoch 1 --connection-epoch 1 --executor-generation 1\n"
     )
@@ -464,38 +501,100 @@ def self_test() -> dict[str, Any]:
     return {"outcome": "passed", "schemaVersion": 1, "tests": 6}
 
 
+def dev_products() -> dict[str, Path]:
+    # Let the build systems resolve transitive inputs, not a home-grown mtime filter.
+    environment = dict(os.environ)
+    environment['DEVELOPER_DIR'] = subprocess.check_output(['/usr/bin/xcode-select', '-p'], text=True).strip()
+    swift = ['/usr/bin/xcrun', 'swift', 'build', '-c', 'debug', '--scratch-path', str(DEV / 'swift')]
+    if PACKAGE['swiftpm_disable_sandbox'](environment):
+        swift.append('--disable-sandbox')
+    subprocess.run(swift, cwd=ROOT, env=environment, check=True, stdout=sys.stderr)
+    binaries = Path(subprocess.check_output(swift + ['--show-bin-path'], cwd=ROOT, env=environment, text=True).strip())
+    products = {name: binaries / name for name in ('PulsePhone', 'PulsePhoneRuntime')}
+    environment.update(GOENV='off', GOWORK='off', GOTOOLCHAIN='local', GOFLAGS='-mod=vendor',
+                       CGO_ENABLED='0', GOOS='darwin', GOARCH='arm64', GOCACHE=str(DEV / 'go-cache'))
+    for name, target in [('PulsePhoneDirectHelper', 'direct'), ('PulsePhoneCoreDeviceHelper', 'coredevice')]:
+        products[name] = DEV / name
+        subprocess.run(['go', 'build', '-trimpath', '-buildvcs=false', '-o', str(products[name]),
+                        f'./cmd/pulsephone-{target}-helper'], cwd=ROOT / 'GoHelpers', env=environment,
+                       check=True, stdout=sys.stderr)
+    return products
+
+
+def reuse_plan(previous, current_hash, inputs, identity):
+    if not current_hash or previous.get('sealed') != current_hash or previous.get('identity') != identity:
+        return False, frozenset()
+    prior = previous.get('inputs', {})
+    unchanged = frozenset(name for name, digest in inputs['helpers'].items()
+                          if prior.get('helpers', {}).get(name) == digest)
+    if prior.get('signer') != inputs.get('signer'):
+        return False, frozenset()
+    return prior == inputs, unchanged
+
+
+def dev_assembly(identity_value, orchestrator):
+    identity = PACKAGE['development_signing_identity'](identity_value)
+    config = PACKAGE['load_canonical'](PACKAGE['CONFIGURATION_PATH'])
+    config['infoPlist']['PulsePhoneLocalBuild'] = 'dev'
+    PACKAGE['validate_bundle_mapping'](PACKAGE['load_canonical'](PACKAGE['MAPPING_PATH']))
+    state = DEV / 'seal.json'
+    previous = json.loads(state.read_bytes()) if state.is_file() else {}
+    with tempfile.TemporaryDirectory(dir=DEV, prefix='.assemble-') as directory:
+        app = PACKAGE['assemble_app'](Path(directory), dev_products(), config)
+        helpers = Path('Contents/Helpers')
+        inputs = {'bundle': app_content_hash(app), 'helpers': {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (app / helpers).iterdir()
+        }, 'signer': hashlib.sha256(PACKAGE_PATH.read_bytes() + Path(__file__).read_bytes()).hexdigest()}
+        same, reuse = reuse_plan(previous, app_content_hash(STAGING_APP), inputs, identity)
+        if same:
+            app = STAGING_APP
+            PACKAGE['verify_seal'](app)
+        else:
+            for name in reuse:
+                PACKAGE['copy_file'](STAGING_APP / helpers / name, app / helpers / name, executable=True)
+            PACKAGE['seal_app_bundle'](app, config, identity, reused_helpers=reuse, sign_runtime=True)
+        PACKAGE['verify_cli_entrypoints'](app, config)
+        sealed = app_content_hash(app)
+        if orchestrator:
+            orchestrator.before_publish(sealed)
+        if not same:
+            PACKAGE['publish_staging'](app, DEV)
+            receipt = Path(directory) / 'seal.json'
+            receipt.write_bytes(canonical_bytes({'identity': identity, 'inputs': inputs, 'sealed': sealed}))
+            os.replace(receipt, state)
+        require(app_content_hash(STAGING_APP) == sealed, 'dev publication hash mismatch')
+        result = {'schemaVersion': 1, 'kind': 'localDebug', 'app': str(STAGING_APP),
+                  'appContentHash': sealed, 'reusedBundle': same, 'reusedHelpers': sorted(reuse)}
+        if orchestrator:
+            result['devLive'] = orchestrator.launch_and_wait_ready()
+        return result
+
+
+def build_dev(arguments):
+    for directory in (DEV.parent, DEV):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        require(directory.is_dir() and not directory.is_symlink(), 'unsafe dev directory')
+    fd = os.open(DEV / 'build.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'r+b') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        orchestrator = None
+        if arguments.udid is not None:
+            orchestrator = LiveRebuildOrchestrator(normalize_udid(arguments.udid), arguments.ready_timeout_seconds)
+        return dev_assembly(arguments.development_signing_identity, orchestrator)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="dev-rebuild-live")
     parser.add_argument("--development-signing-identity")
-    parser.add_argument("--objects-root", default="build/evidence/objects")
+    parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--ready-timeout-seconds", type=float, default=30.0)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--udid")
     arguments = parser.parse_args()
-    if arguments.self_test:
-        require(arguments.udid is None, "--self-test does not accept --udid")
-        result = self_test()
-    else:
-        require(arguments.udid is not None, "--udid is required")
-        require(
-            1.0 <= arguments.ready_timeout_seconds <= 120.0,
-            "ready timeout range",
-        )
-        orchestrator = LiveRebuildOrchestrator(
-            normalize_udid(arguments.udid),
-            arguments.ready_timeout_seconds,
-        )
-        package_result = PACKAGE["package_app"](
-            arguments.objects_root,
-            arguments.development_signing_identity,
-            before_publish=orchestrator.before_publish,
-            allow_active_staging=True,
-        )
-        ready = orchestrator.launch_and_wait_ready()
-        result = {
-            **package_result,
-            "devLive": ready,
-        }
+    require(sum((arguments.self_test, arguments.build_only, arguments.udid is not None)) == 1,
+            'select --self-test, --build-only or --udid')
+    require(1.0 <= arguments.ready_timeout_seconds <= 120.0, 'ready timeout range')
+    result = self_test() if arguments.self_test else build_dev(arguments)
     sys.stdout.buffer.write(canonical_bytes(result) + b"\n")
     return 0
 

@@ -372,6 +372,7 @@ test-python:
 	esac
 
 check:
+	@/usr/bin/python3 Tests/Tooling/test_iteration.py
 	@/usr/bin/make --no-print-directory doctor
 	@/usr/bin/make --no-print-directory verify-structure
 	@/usr/bin/make --no-print-directory verify-python-tooling
@@ -409,3 +410,13 @@ verify-m0-gate verify-m1-gate verify-m2-gate verify-negative-removal verify-thre
 		$(if $(filter command line,$(origin GATE_NEGATIVE_REMOVAL_PLAN_RECORD)),--make-variable 'GATE_NEGATIVE_REMOVAL_PLAN_RECORD=$(value GATE_NEGATIVE_REMOVAL_PLAN_RECORD)') \
 		$(if $(filter command line,$(origin GATE_THRESHOLD_FREEZE_RECORD)),--make-variable 'GATE_THRESHOLD_FREEZE_RECORD=$(value GATE_THRESHOLD_FREEZE_RECORD)') \
 		$(if $(filter command line,$(origin GATE_THRESHOLD_FREEZE_HOLD)),--make-variable 'GATE_THRESHOLD_FREEZE_HOLD=$(value GATE_THRESHOLD_FREEZE_HOLD)')
+
+.PHONY: quick dev dev-live
+quick:
+	@Scripts/quick-test
+
+dev:
+	@Scripts/dev-rebuild-live --build-only
+
+dev-live:
+	@Scripts/dev-rebuild-live --udid "$${UDID:?set UDID to the explicit target}"

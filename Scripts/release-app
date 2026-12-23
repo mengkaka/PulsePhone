@@ -98,6 +98,7 @@ def validate_staging_app() -> dict[str, str]:
     except (plistlib.InvalidFileException, ValueError) as error:
         raise ReleaseError("release Info.plist") from error
     require(isinstance(info, dict), "release Info.plist")
+    require("PulsePhoneLocalBuild" not in info, "local builds cannot be released")
     version = info.get("CFBundleShortVersionString")
     build = info.get("CFBundleVersion")
     require(info.get("CFBundleIdentifier") == BUNDLE_IDENTIFIER, "release bundle identifier")

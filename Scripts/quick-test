@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Select explicit Swift/Go tests; empty matches must not count as success."""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(command, directory, pattern, **environment):
+    matched = False
+    with subprocess.Popen(command, cwd=directory, env={**os.environ, **environment},
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
+        for line in process.stdout:
+            print(line, end='', flush=True)
+            matched |= bool(re.search(pattern, line))
+        if process.wait():
+            raise SystemExit('quick: tests failed')
+    if not matched:
+        raise SystemExit('quick: no passing tests matched the selection')
+
+
+if __name__ == '__main__':
+    swift, package, go = (os.getenv(k, '').strip() for k in ('SWIFT_FILTER', 'GO_PACKAGE', 'GO_FILTER'))
+    if not (swift or package) or (go and not package):
+        sys.exit('quick: set SWIFT_FILTER and/or GO_PACKAGE (optionally GO_FILTER)')
+    if package:
+        if not package.startswith('./') or '..' in Path(package).parts:
+            sys.exit('quick: GO_PACKAGE must be relative to GoHelpers, e.g. ./internal/coredevice')
+        check(['go', 'test', '-v', '-run', go or '.', package], ROOT / 'GoHelpers',
+              r'^--- PASS:', GOENV='off', GOWORK='off', GOTOOLCHAIN='local', CGO_ENABLED='0', GOFLAGS='-mod=vendor')
+    if swift:
+        check(['/usr/bin/xcrun', 'swift', 'test', '--filter', swift], ROOT,
+              r"Test Case '.*' passed|Test run with [1-9][0-9]* tests? .*passed")
