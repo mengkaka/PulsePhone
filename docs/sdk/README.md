@@ -21,3 +21,17 @@ try screenshot.pngData.write(to: outputURL)
 取消只停止调用方等待，不把底层设备操作改写成已取消；若 Runtime 已接受或状态无法确定，SDK 抛出 `cancelled`/`outcomeUnknown`，调用方不得重放未知结果。
 
 可运行独立示例位于 `Examples/PulsePhoneSDKDemo`。它只依赖 `PulsePhoneSDK` product；正式真机验收仍需要 owner 指定的已安装 App、目标 iPhone 和权限条件。
+
+## 元素快照与准备进度
+
+```swift
+let snapshot = try await device.elementSnapshot(format: .json) { progress in
+    print(progress.phase, progress.fraction ?? 0)
+}
+let tree = snapshot.jsonData
+
+let annotated = try await device.elementSnapshot(format: .png)
+try annotated.annotationPNGData?.write(to: annotationURL)
+```
+
+`PulsePhoneElementSnapshot` 保留 canonical JSON、capture SHA-256、像素尺寸和 snapshot generation；`.png` 请求才会返回 annotation PNG。`prepare(onProgress:)` 使用同一进度投影。截图的 `connectionEpoch` 可能为 `nil`，只有 Runtime 明确提供并通过校验时才填充。

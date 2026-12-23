@@ -635,7 +635,6 @@ struct ProductionReconnectTracker: Sendable {
 
 private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
     private let appPath: CanonicalAppPath
-    private let client: RuntimeClient
     private let hostPaths: HostPathLayoutV1
     private var lastRuntimeEpoch: UInt64?
     private var ownedRuntime: LaunchedRuntimeGeneration?
@@ -644,7 +643,6 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
 
     init(target: CanonicalUDID) throws {
         appPath = try CanonicalAppPath.resolveCurrentExecutable()
-        client = try PulsePhoneSDKProductBridge.runtimeClient(role: .gui)
         hostPaths = try POSIXHostPathSystem().makeHostPathLayout()
         self.target = target
     }
@@ -652,8 +650,9 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
     func snapshot() throws -> ProductionProcessSetSnapshot {
         try rejectParallelGUIHost()
         try ensureRuntime()
-        let health = try client.health(
-            canonicalUDID: target,
+        let health = try PulsePhoneSDKProductBridge.runtimeHealth(
+            role: .gui,
+            target: target,
             activation: .existingOnly
         )
         let healthValue = try successfulValue(health.result)
@@ -721,8 +720,9 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
                     microseconds: ownedRuntime.processStartIdentity.microseconds
                 )
             )
-            let health = try client.health(
-                canonicalUDID: target,
+            let health = try PulsePhoneSDKProductBridge.runtimeHealth(
+                role: .gui,
+                target: target,
                 activation: .existingOnly
             )
             let healthValue = try successfulValue(health.result)
@@ -731,13 +731,9 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
             guard runtimePID == ownedRuntime.pid,
                   lastRuntimeEpoch == nil || lastRuntimeEpoch == runtimeEpoch
             else { return false }
-            let stop = try client.request(
-                operation: .runtimeStopIfIdle,
-                canonicalUDID: target,
-                body: try object([
-                    ("canonicalUDID", .string(target.rawValue)),
-                ]),
-                activation: .existingOnly
+            let stop = try PulsePhoneSDKProductBridge.runtimeStopIfIdle(
+                role: .gui,
+                target: target
             )
             let stopValue = try successfulValue(stop.result)
             guard stopValue["disposition"]?.stringValue == "stopping",
@@ -752,10 +748,7 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
     private func ensureRuntime() throws {
         guard !runtimeBootstrapAttempted else { return }
         runtimeBootstrapAttempted = true
-        switch try RuntimeBootstrapCoordinator().ensureRunning(
-            for: target,
-            from: appPath
-        ) {
+        switch try PulsePhoneSDKProductBridge.ensureRuntime(target: target) {
         case .existing:
             ownedRuntime = nil
         case .launched(let generation):

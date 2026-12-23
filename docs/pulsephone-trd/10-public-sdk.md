@@ -19,17 +19,25 @@
 ## 3. 结果、超时与取消
 
 - 单次操作返回强类型业务结果；截图返回 bytes、format、sha256、source 和 connection epoch 元数据。
-- 进度通过 `AsyncStream`/回调投影，不把终端文本作为协议。
-- 取消只表示调用方停止等待；若 Runtime 已接受或可能仍执行，SDK 返回 `cancelled` 或 `outcomeUnknown`，不得宣称设备操作已取消或自动重放未知结果。
+- 准备和元素快照的进度通过 `prepare(onProgress:)` / `elementSnapshot(format:onProgress:)` 回调投影，不把终端文本作为协议。
+- `elementSnapshot` 返回结构化 canonical JSON、capture digest、像素尺寸和 snapshot generation；请求 `format: .png` 时另外返回受 Runtime 校验的 annotation PNG。SDK 不暴露 Wire、FD 或 Runtime response 类型。
+- 截图的 `connectionEpoch` 是可选元数据：当前 screenshot artifact 只在 Runtime response 的 acknowledgement 或 artifact 中提供可证明值时填充；无法证明时保持 `nil`，不得从本地时间或请求 ID 推断。
+- 取消只表示调用方停止等待；若 Runtime 已接受或可能仍执行，SDK 返回 `cancelled` 或 `outcomeUnknown`，不得宣称设备操作已取消或自动重放未知结果。元素快照取消会触发 owned interruption/cancellation，已收到的 annotation 不改变终态判断。
 - deadline、transport failure、确定失败、目标断连、兼容性失败和 cleanup failure 必须可判别；错误包含稳定 code 和必要安全消息。
 
-## 4. CLI、GUI 与外部消费者
+## 4. 元素、进度与 Live 投影
+
+- `PulsePhoneDevice.elementSnapshot(format:)` 是元素能力的公共入口；`json` 只返回结构化树，`png` 同时返回 annotation PNG。调用方可通过 `onProgress` 接收 preparation phase/fraction/group 的安全投影。
+- `PulsePhoneDevice.prepare(onProgress:)` 复用现有 Runtime preparation contract，不启动第二套准备服务。
+- `PulsePhoneSession` 是当前 Live 的最小公共生命周期投影：显式 `attach`、`submit`、`close`；设备目标和 Runtime generation 仍由内部 session 所有权裁决。GUI/CLI 适配层不得从外部 SDK 使用 Wire 或 helper。
+
+## 5. CLI、GUI 与外部消费者
 
 CLI、GUI 和未来 MCP/Agent 只能通过 `PulsePhoneSDK` 的设备执行 facade 进入产品能力。参数解析、CLI 文本/JSON、AppKit 窗口、视频捕获、权限交互仍属于各自适配器；它们不得直接构造 Runtime 请求、启动 Runtime 或调用 Helper。
 
 SDK 运行时复用已安装 app bundle；开发包路径定位与 packaged app 验证分开记录。SDK 本身不实现 MCP、HTTP 服务、其他语言绑定、自带 Runtime 或新的设备业务。
 
-## 5. 验收
+## 6. 验收
 
 - 仓库外 Swift Package consumer 能仅依赖 `PulsePhoneSDK` 构建，并在显式 app path 下请求设备列表、设备信息、Home、Tap 和 screenshot。
 - 缺失/伪造 app、错误 bundle ID、缺失或替换 Runtime helper、目标不存在和 incompatible Runtime 均有稳定 fail-closed 负例。

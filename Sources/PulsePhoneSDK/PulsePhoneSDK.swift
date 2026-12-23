@@ -18,6 +18,9 @@ public enum PulsePhoneSDKError: Error, Equatable, Sendable, CustomStringConverti
     case cancelled(commandID: String)
     case timedOut(commandID: String)
     case targetMismatch
+    case incompatibleRuntime
+    case transportFailure
+    case protocolViolation
     case runtimeUnavailable
     case internalFailure(String)
 
@@ -35,6 +38,9 @@ public enum PulsePhoneSDKError: Error, Equatable, Sendable, CustomStringConverti
         case .cancelled: "cancelled"
         case .timedOut: "timedOut"
         case .targetMismatch: "targetMismatch"
+        case .incompatibleRuntime: "incompatibleRuntime"
+        case .transportFailure: "transportFailure"
+        case .protocolViolation: "protocolViolation"
         case .runtimeUnavailable: "runtimeUnavailable"
         case .internalFailure: "internalFailure"
         }
@@ -55,6 +61,9 @@ public enum PulsePhoneSDKError: Error, Equatable, Sendable, CustomStringConverti
         case .cancelled(let commandID): "Cancelled: \(commandID)"
         case .timedOut(let commandID): "Timed out: \(commandID)"
         case .targetMismatch: "Runtime target mismatch"
+        case .incompatibleRuntime: "PulsePhone Runtime is incompatible with this SDK"
+        case .transportFailure: "PulsePhone Runtime transport failed"
+        case .protocolViolation: "PulsePhone Runtime returned an invalid response"
         case .runtimeUnavailable: "PulsePhone Runtime is unavailable"
         case .internalFailure(let message): message
         }
@@ -113,6 +122,42 @@ public struct PulsePhoneSessionAttachment: Codable, Equatable, Sendable {
     public let subscriptionID: String
     public let connectionEpoch: UInt64
     public let stateRevision: UInt64
+}
+
+public enum PulsePhoneElementSnapshotFormat: String, Sendable {
+    /// The structured element tree without an annotation image.
+    case json
+    /// The structured element tree plus the PNG annotation artifact.
+    case png
+}
+
+public struct PulsePhoneElementSnapshot: Sendable, Equatable {
+    /// The canonical JSON bytes for the element snapshot value.
+    public let jsonData: Data
+    public let captureSHA256: String
+    public let pixelWidth: UInt64
+    public let pixelHeight: UInt64
+    public let snapshotGeneration: UInt64
+    public let annotationPNGData: Data?
+    public let annotationSHA256: String?
+
+    public init(
+        jsonData: Data,
+        captureSHA256: String,
+        pixelWidth: UInt64,
+        pixelHeight: UInt64,
+        snapshotGeneration: UInt64,
+        annotationPNGData: Data? = nil,
+        annotationSHA256: String? = nil
+    ) {
+        self.jsonData = jsonData
+        self.captureSHA256 = captureSHA256
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.snapshotGeneration = snapshotGeneration
+        self.annotationPNGData = annotationPNGData
+        self.annotationSHA256 = annotationSHA256
+    }
 }
 
 public struct PulsePhoneScreenshot: Sendable, Equatable {
@@ -295,7 +340,11 @@ public struct PulsePhone: Sendable {
         if let error = error as? RuntimeClientError {
             switch error {
             case .targetMismatch: return .targetMismatch
+            case .incompatibleRuntime: return .incompatibleRuntime
             case .socketUnavailable, .runtimeStopping: return .runtimeUnavailable
+            case .transportFailure, .closedBeforeResponse: return .transportFailure
+            case .invalidResponse: return .protocolViolation
+            case .interrupted: return .cancelled(commandID: "operation")
             default: return .internalFailure(String(describing: error))
             }
         }
@@ -404,7 +453,99 @@ public struct PulsePhoneDevice: Sendable {
     }
 
     public func prepare() async throws -> PulsePhoneOperationResult {
-        try await submit("device.prepare", arguments: [:], operation: .runtimePrepareCapabilities)
+        try await prepare(onProgress: nil)
+    }
+
+    /// Performs device preparation and projects the Runtime preparation
+    /// progress without exposing wire-level progress types.
+    public func prepare(
+        onProgress: (@Sendable (PulsePhoneProgress) -> Void)?
+    ) async throws -> PulsePhoneOperationResult {
+        try Task.checkCancellation()
+        do {
+            let requestID = CanonicalUUID(value: UUID())
+            let response = try client.request(
+                operation: .runtimePrepareCapabilities,
+                canonicalUDID: canonicalUDID,
+                body: try object([
+                    ("canonicalUDID", .string(canonicalUDID.rawValue)),
+                    ("mode", .string("waitForTerminal")),
+                ]),
+                activation: .ensureRunning,
+                requestID: requestID,
+                timeoutSeconds: nil,
+                onPreparationProgress: { progress in
+                    onProgress?(PulsePhoneProgress(
+                        phase: progress.phase.rawValue,
+                        fraction: progress.fraction,
+                        message: progress.preparationGroupID
+                    ))
+                }
+            )
+            return try result(response.result, commandID: "device.prepare")
+        } catch {
+            throw PulsePhone.map(error)
+        }
+    }
+
+    public func elementSnapshot(
+        format: PulsePhoneElementSnapshotFormat = .json,
+        onProgress: (@Sendable (PulsePhoneProgress) -> Void)? = nil
+    ) async throws -> PulsePhoneElementSnapshot {
+        let interruption = RuntimeClientElementSnapshotInterruption()
+        return try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            do {
+                let actionID = CanonicalUUID(value: UUID())
+                let requestID = CanonicalUUID(value: UUID())
+                let response = try client.requestElementSnapshot(
+                    canonicalUDID: canonicalUDID,
+                    body: try object([
+                        ("actionID", .string(actionID.canonicalString)),
+                        ("canonicalUDID", .string(canonicalUDID.rawValue)),
+                        ("commandID", .string("element.snapshot")),
+                        ("normalizedArguments", .object(try object([
+                            ("format", .string(format.rawValue)),
+                        ]))),
+                    ]),
+                    activation: .ensureRunning,
+                    requestID: requestID,
+                    expectsAnnotation: format == .png,
+                    interruption: interruption,
+                    timeoutSeconds: RuntimeClient.preparationRequestTimeoutSeconds,
+                    onPreparationProgress: { progress in
+                        onProgress?(PulsePhoneProgress(
+                            phase: progress.phase.rawValue,
+                            fraction: progress.fraction,
+                            message: progress.preparationGroupID
+                        ))
+                    }
+                )
+                guard let value = response.result["value"]?.objectValue,
+                      let capture = value["capture"]?.objectValue,
+                      let captureSHA256 = capture["sha256"]?.stringValue,
+                      let pixelWidth = capture["pixelWidth"]?.numberValue.flatMap({ try? $0.requireUInt64() }),
+                      let pixelHeight = capture["pixelHeight"]?.numberValue.flatMap({ try? $0.requireUInt64() }),
+                      let snapshotGeneration = value["snapshotGeneration"]?.numberValue.flatMap({ try? $0.requireUInt64() })
+                else {
+                    throw PulsePhoneSDKError.operationFailed(code: "invalidElementSnapshot", message: nil)
+                }
+                let annotationData = response.annotation.map { Data($0.artifact.bytes) }
+                return PulsePhoneElementSnapshot(
+                    jsonData: try Self.canonicalJSONData(value),
+                    captureSHA256: captureSHA256,
+                    pixelWidth: pixelWidth,
+                    pixelHeight: pixelHeight,
+                    snapshotGeneration: snapshotGeneration,
+                    annotationPNGData: annotationData,
+                    annotationSHA256: response.annotation.map { StableBytes.sha256Hex($0.artifact.bytes) }
+                )
+            } catch {
+                throw PulsePhone.map(error)
+            }
+        }, onCancel: {
+            interruption.interrupt()
+        })
     }
 
     public func screenshot() async throws -> PulsePhoneScreenshot {
@@ -484,6 +625,54 @@ public struct PulsePhoneDevice: Sendable {
         return PulsePhoneOperationResult(commandID: commandID, commitState: value["commitState"]?.stringValue ?? "committed")
     }
 
+    private static func canonicalJSONData(_ object: RepositoryJSONObject) throws -> Data {
+        var output = Data()
+        try appendCanonicalJSON(object, to: &output)
+        return output
+    }
+
+    private static func appendCanonicalJSON(_ object: RepositoryJSONObject, to output: inout Data) throws {
+        output.append(0x7b)
+        for (index, member) in object.members.enumerated() {
+            if index > 0 { output.append(0x2c) }
+            try appendJSONString(member.key, to: &output)
+            output.append(0x3a)
+            try appendCanonicalJSON(member.value, to: &output)
+        }
+        output.append(0x7d)
+    }
+
+    private static func appendCanonicalJSON(_ value: RepositoryJSONValue, to output: inout Data) throws {
+        switch value {
+        case .null: output.append(contentsOf: [0x6e, 0x75, 0x6c, 0x6c])
+        case .bool(let value): output.append(contentsOf: Array((value ? "true" : "false").utf8))
+        case .string(let value): try appendJSONString(value, to: &output)
+        case .number(let number):
+            let text: String
+            switch number {
+            case .decimal(let decimal): text = decimal.canonicalString
+            case .int64(let value): text = String(value)
+            case .uint64(let value): text = String(value)
+            }
+            output.append(contentsOf: Array(text.utf8))
+        case .array(let values):
+            output.append(0x5b)
+            for (index, value) in values.enumerated() {
+                if index > 0 { output.append(0x2c) }
+                try appendCanonicalJSON(value, to: &output)
+            }
+            output.append(0x5d)
+        case .object(let object):
+            try appendCanonicalJSON(object, to: &output)
+        }
+    }
+
+    private static func appendJSONString(_ value: String, to output: inout Data) throws {
+        let encoded = try JSONSerialization.data(withJSONObject: [value], options: [])
+        guard encoded.count >= 2 else { throw PulsePhoneSDKError.internalFailure("invalid JSON string") }
+        output.append(encoded[encoded.startIndex + 1 ..< encoded.index(before: encoded.endIndex)])
+    }
+
     private func object(_ members: [(String, RepositoryJSONValue)]) throws -> RepositoryJSONObject {
         try RepositoryJSONObject(members: members.map { RepositoryJSONMember(key: $0.0, value: $0.1) })
     }
@@ -504,6 +693,43 @@ public enum PulsePhoneSDKProductBridge {
             at: appPath,
             role: role,
             clientBuildID: "pulsephone.product.v1"
+        )
+    }
+
+    public static func ensureRuntime(
+        target: CanonicalUDID
+    ) throws -> RuntimeBootstrapResult {
+        try RuntimeBootstrapCoordinator().ensureRunning(
+            for: target,
+            from: currentAppPath()
+        )
+    }
+
+    public static func runtimeHealth(
+        role: RuntimeClientRole,
+        target: CanonicalUDID,
+        activation: RuntimeClientActivation
+    ) throws -> RuntimeClientResponse {
+        try runtimeClient(role: role).health(
+            canonicalUDID: target,
+            activation: activation
+        )
+    }
+
+    public static func runtimeStopIfIdle(
+        role: RuntimeClientRole,
+        target: CanonicalUDID
+    ) throws -> RuntimeClientResponse {
+        try runtimeClient(role: role).request(
+            operation: .runtimeStopIfIdle,
+            canonicalUDID: target,
+            body: try RepositoryJSONObject(members: [
+                RepositoryJSONMember(
+                    key: "canonicalUDID",
+                    value: .string(target.rawValue)
+                ),
+            ]),
+            activation: .existingOnly
         )
     }
 

@@ -24,4 +24,29 @@ final class PulsePhoneSDKTests: XCTestCase {
         let progress = PulsePhoneProgress(phase: "connecting", fraction: 0.5)
         XCTAssertEqual(progress.fraction, 0.5)
     }
+
+    func testElementSnapshotPublicProjectionIsStableAndBinarySafe() {
+        let snapshot = PulsePhoneElementSnapshot(
+            jsonData: Data(#"{"capture":{"sha256":"abc"}}"#.utf8),
+            captureSHA256: String(repeating: "a", count: 64),
+            pixelWidth: 390,
+            pixelHeight: 844,
+            snapshotGeneration: 7,
+            annotationPNGData: Data([0, 1, 2]),
+            annotationSHA256: String(repeating: "b", count: 64)
+        )
+        XCTAssertEqual(snapshot.pixelWidth, 390)
+        XCTAssertEqual(snapshot.pixelHeight, 844)
+        XCTAssertEqual(snapshot.snapshotGeneration, 7)
+        XCTAssertEqual(snapshot.annotationPNGData, Data([0, 1, 2]))
+        XCTAssertEqual(PulsePhoneElementSnapshotFormat.json.rawValue, "json")
+        XCTAssertEqual(PulsePhoneElementSnapshotFormat.png.rawValue, "png")
+    }
+
+    func testStableSDKErrorCodesIncludeCompatibilityAndTransportBoundaries() {
+        XCTAssertEqual(PulsePhoneSDKError.incompatibleRuntime.code, "incompatibleRuntime")
+        XCTAssertEqual(PulsePhoneSDKError.transportFailure.code, "transportFailure")
+        XCTAssertEqual(PulsePhoneSDKError.protocolViolation.code, "protocolViolation")
+        XCTAssertEqual(PulsePhoneSDKError.cancelled(commandID: "element.snapshot").code, "cancelled")
+    }
 }
