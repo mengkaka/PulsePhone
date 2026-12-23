@@ -2,7 +2,7 @@ SHELL = /bin/sh
 
 EXPECTED_TARGET_RECORDS = \
 	PulsePhoneAppleRegionBridge\|library\|Sources/PulsePhoneAppleRegionBridge\| \
-	PulsePhoneSDK\|library\|Sources/PulsePhoneSDK\|PulsePhoneClientCore,PulsePhoneCommandPlanner,PulsePhoneHostPaths,PulsePhoneRuntimeKernel,PulsePhoneRuntimeState,PulsePhoneSharedDefinitions,PulsePhoneWire \
+	PulsePhoneSDK\|library\|Sources/PulsePhoneSDK\|PulsePhoneClientCore,PulsePhoneCommandCatalog,PulsePhoneCommandPlanner,PulsePhoneHostPaths,PulsePhoneRuntimeKernel,PulsePhoneRuntimeState,PulsePhoneSharedDefinitions,PulsePhoneWire \
 	PulsePhoneSDKTests\|test\|Tests/Unit/SDKTests\|PulsePhoneSDK \
 	PulsePhoneAvailability\|library\|Sources/PulsePhoneAvailability\|PulsePhoneCommandCatalog,PulsePhoneCommandPlanner,PulsePhoneDeveloperSupportDefinitions,PulsePhoneSharedDefinitions \
 	PulsePhoneArtifactFDTests\|test\|Tests/Integration/ArtifactFDTests\|PulsePhoneHostPaths,PulsePhoneRuntimeKernel,PulsePhoneSharedDefinitions \

@@ -9,6 +9,17 @@ import PulsePhoneWire
 import XCTest
 
 final class ArgumentPreflightDispatcherTests: XCTestCase {
+    func testRuntimePeerCannotBeAnotherInstallationOrAnUnconnectedDescriptor() throws {
+        var pair = [Int32](repeating: -1, count: 2)
+        try XCTSkipUnless(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        defer { for descriptor in pair { _ = Darwin.close(descriptor) } }
+        for descriptor in [pair[0], -1] {
+            XCTAssertThrowsError(try RuntimeClient.verifyPeer(descriptor, expectedPath: "/another/PulsePhoneRuntime")) {
+                XCTAssertEqual($0 as? RuntimeClientError, .incompatibleRuntime)
+            }
+        }
+    }
+
     func testSDKAndProductionDispatcherUseSameDeviceActions() async throws {
         let target = try CanonicalUDID(canonicalString: "AAAA")
         let cases: [(PulsePhoneAction, [String])] = [

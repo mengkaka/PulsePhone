@@ -231,29 +231,27 @@ public struct PulsePhone: Sendable {
         let binding = try Self.bind(path: path)
         self.appPath = binding.appPath
         self.identityValue = binding.identity
+        let installation = try InstalledApplication(binding.appPath)
         self.client = try RuntimeClient.forInstalledApp(
             at: binding.appPath,
             role: role,
-            clientBuildID: "pulsephone.sdk.v1"
+            clientBuildID: "pulsephone.sdk.v1",
+            validateInstallation: { try installation.validate() }
         )
         let helper = BundledHelperExecutableSet(resourcesURL: binding.appPath.resourcesURL).directExecutableURL
-        guard helper.resolvingSymlinksInPath().path == helper.path, Self.isExecutableRegularFile(helper) else {
-            throw PulsePhoneSDKError.missingDirectHelper
-        }
         self.queries = PulsePhoneDiscovery(
-            discovery: USBDeviceDiscovery(
+            installation: installation, discovery: USBDeviceDiscovery(
                 factsProvider: LocalDeviceFactsProbe(executablePath: helper.path)
             )
         )
     }
 
-    package static func bundledGUI() throws -> Self {
-        try Self(path: CanonicalAppPath.resolveCurrentExecutable().bundlePath, role: .gui)
-    }
-
-    package static func bundledCLI() throws -> Self {
-        try Self(path: CanonicalAppPath.resolveCurrentExecutable().bundlePath, role: .cli)
-    }
+    // Only the app's own adapters can reuse the immutable, process-local
+    // binding. Operations still recheck the selected files and socket peer.
+    private static let guiBinding = Result { try Self(path: CanonicalAppPath.resolveCurrentExecutable().bundlePath, role: .gui) }
+    private static let cliBinding = Result { try Self(path: CanonicalAppPath.resolveCurrentExecutable().bundlePath, role: .cli) }
+    package static func bundledGUI() throws -> Self { try guiBinding.get() }
+    package static func bundledCLI() throws -> Self { try cliBinding.get() }
 
     package func boundDevice(_ target: CanonicalUDID, progress: (@Sendable (PulsePhoneProgress) -> Void)? = nil) -> PulsePhoneDevice {
         PulsePhoneDevice(udid: target, phone: self) { event in
@@ -293,13 +291,11 @@ public struct PulsePhone: Sendable {
     }
 
     public func deviceInfo(udid: String) async throws -> PulsePhoneDeviceInfo {
-        let target = try await device(udid: udid)
-        return try await target.info()
+        try await boundDevice(Self.canonicalUDID(udid)).info()
     }
 
     public func deviceStatus(udid: String) async throws -> PulsePhoneDeviceStatus {
-        let target = try await device(udid: udid)
-        return try await target.status()
+        try await boundDevice(Self.canonicalUDID(udid)).status()
     }
 
     private struct Binding {
@@ -323,15 +319,21 @@ public struct PulsePhone: Sendable {
         let runtime = bundleURL.appendingPathComponent("Contents/Helpers/PulsePhoneRuntime")
         guard executable.resolvingSymlinksInPath().path == executable.path, isExecutableRegularFile(executable) else { throw PulsePhoneSDKError.invalidAppPath }
         guard runtime.resolvingSymlinksInPath().path == runtime.path, isExecutableRegularFile(runtime) else { throw PulsePhoneSDKError.missingRuntime }
-        guard let bundle = Bundle(url: bundleURL),
-              let identifier = bundle.bundleIdentifier,
-              let shortVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-              let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-        else { throw PulsePhoneSDKError.incompatibleApp(identifier: nil, version: nil) }
-        guard identifier == "com.pulsephone.PulsePhone", bundle.executableURL?.path == executable.path, !shortVersion.isEmpty, !build.isEmpty else {
-            throw PulsePhoneSDKError.incompatibleApp(identifier: identifier, version: shortVersion)
+        let plist = bundleURL.appendingPathComponent("Contents/Info.plist")
+        guard plist.resolvingSymlinksInPath().path == plist.path,
+              let data = try? Data(contentsOf: plist),
+              let fields = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let identifier = fields["CFBundleIdentifier"] as? String,
+              let shortVersion = fields["CFBundleShortVersionString"] as? String,
+              let build = fields["CFBundleVersion"] as? String
+        else { throw PulsePhoneError.incompatibleApp(identifier: nil, version: nil) }
+        guard identifier == "com.pulsephone.PulsePhone", fields["CFBundleExecutable"] as? String == "PulsePhone",
+              !shortVersion.isEmpty, !build.isEmpty else {
+            throw PulsePhoneError.incompatibleApp(identifier: identifier, version: shortVersion)
         }
-        let canonical = try CanonicalAppPath(canonicalBundlePath: bundleURL.path)
+        guard let canonical = try? CanonicalAppPath(canonicalBundlePath: bundleURL.path) else {
+            throw PulsePhoneError.invalidAppPath
+        }
         return Binding(
             appPath: canonical,
             identity: PulsePhoneAppIdentity(
@@ -345,7 +347,7 @@ public struct PulsePhone: Sendable {
         )
     }
 
-    fileprivate static func isExecutableRegularFile(_ url: URL) -> Bool {
+    static func isExecutableRegularFile(_ url: URL) -> Bool {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isExecutableKey, .isSymbolicLinkKey]),
               values.isRegularFile == true,
               values.isExecutable == true,
@@ -399,27 +401,37 @@ package struct PulsePhoneDiscovery: Sendable {
     private let queries: LocalDeviceQueries
     private let discovery: USBDeviceDiscovery?
 
-    init(discovery: USBDeviceDiscovery) {
+    private let installation: InstalledApplication?
+
+    init(installation: InstalledApplication, discovery: USBDeviceDiscovery) {
+        self.installation = installation
         self.discovery = discovery
         self.queries = LocalDeviceQueries(discovery: discovery)
     }
 
     package init(fixture: LocalDeviceQueries) {
+        installation = nil
         queries = fixture
         discovery = nil
     }
 
     package func snapshot() throws -> USBDiscoverySnapshot {
         guard let discovery else { throw PulsePhoneError.runtimeUnavailable }
+        try installation?.validate()
         return try discovery.discover()
     }
 
-    package func devices() throws -> DeviceListResult { try queries.devices() }
+    package func devices() throws -> DeviceListResult {
+        try installation?.validate()
+        return try queries.devices()
+    }
     package func deviceInfo(canonicalUDID: CanonicalUDID? = nil) throws -> DeviceInfoResult {
-        try queries.deviceInfo(canonicalUDID: canonicalUDID)
+        try installation?.validate()
+        return try queries.deviceInfo(canonicalUDID: canonicalUDID)
     }
     package func deviceStatus(canonicalUDID: CanonicalUDID? = nil) throws -> DeviceStatusResult {
-        try queries.deviceStatus(canonicalUDID: canonicalUDID)
+        try installation?.validate()
+        return try queries.deviceStatus(canonicalUDID: canonicalUDID)
     }
 }
 
@@ -463,11 +475,13 @@ public struct PulsePhoneDevice: Sendable {
     }
 
     public func info() async throws -> PulsePhoneDeviceInfo {
+        try checkCancellation()
         do { return PulsePhone.mapInfo(try host.queries.deviceInfo(canonicalUDID: canonicalUDID)) }
         catch { throw PulsePhone.map(error) }
     }
 
     public func status() async throws -> PulsePhoneDeviceStatus {
+        try checkCancellation()
         do {
             let value = try host.queries.deviceStatus(canonicalUDID: canonicalUDID)
             return PulsePhoneDeviceStatus(udid: value.canonicalUDID.rawValue, condition: value.condition.rawValue, name: value.name)

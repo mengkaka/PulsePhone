@@ -3,6 +3,42 @@ import XCTest
 @testable import PulsePhoneSDK
 
 final class PulsePhoneSDKTests: XCTestCase {
+    func testRejectsWrongIdentityAndExecutableSubstitutionBeforeDiscovery() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bundle = root.appendingPathComponent("PulsePhone.app")
+        let contents = bundle.appendingPathComponent("Contents")
+        let runtime = contents.appendingPathComponent("Helpers/PulsePhoneRuntime")
+        defer { try? fm.removeItem(at: root) }
+        for sub in ["MacOS", "Helpers", "Resources", "_CodeSignature"] {
+            try fm.createDirectory(at: contents.appendingPathComponent(sub), withIntermediateDirectories: true)
+        }
+        func install(_ name: String) throws {
+            try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: contents.appendingPathComponent(name))
+        }
+        try install("MacOS/PulsePhone")
+        func expect(_ expected: PulsePhoneError) {
+            XCTAssertThrowsError(try PulsePhone(appURL: bundle)) { XCTAssertEqual($0 as? PulsePhoneError, expected) }
+        }
+        expect(.missingRuntime)
+        try fm.createSymbolicLink(atPath: runtime.path, withDestinationPath: "/usr/bin/true")
+        expect(.missingRuntime)
+        try fm.removeItem(at: runtime)
+        try install("Helpers/PulsePhoneRuntime")
+        for id in ["wrong", "com.pulsephone.PulsePhone"] {
+            let fields = ["CFBundleIdentifier": id, "CFBundleExecutable": "PulsePhone",
+                          "CFBundleShortVersionString": "1", "CFBundleVersion": "1"]
+            try PropertyListSerialization.data(fromPropertyList: fields, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            if id == "wrong" { expect(.incompatibleApp(identifier: id, version: "1")) }
+        }
+        expect(.missingDirectHelper)
+        try install("Helpers/PulsePhoneDirectHelper")
+        try install("Helpers/PulsePhoneCoreDeviceHelper")
+        try Data().write(to: contents.appendingPathComponent("_CodeSignature/CodeResources"))
+        expect(.invalidAppPath)
+    }
+
     func testExternalHostMustSelectAbsoluteAppPath() {
         XCTAssertThrowsError(try PulsePhone(appPath: "PulsePhone.app")) { error in
             XCTAssertEqual(error as? PulsePhoneSDKError, .invalidAppPath)

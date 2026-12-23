@@ -328,6 +328,7 @@ public struct RuntimeClient: Sendable {
     private let clientBuildID: String
     private let compatibility: RuntimeCompatibilityIdentity
     private let role: RuntimeClientRole
+    private var validateInstallation: (@Sendable () throws -> Void)?
 
     public init(
         canonicalAppPath: CanonicalAppPath,
@@ -352,9 +353,10 @@ public struct RuntimeClient: Sendable {
     public static func forInstalledApp(
         at appPath: CanonicalAppPath,
         role: RuntimeClientRole,
-        clientBuildID: String = "pulsephone.client.v1"
+        clientBuildID: String = "pulsephone.client.v1",
+        validateInstallation: @escaping @Sendable () throws -> Void = {}
     ) throws -> Self {
-        RuntimeClient(
+        var client = RuntimeClient(
             canonicalAppPath: appPath,
             clientBuildID: clientBuildID,
             compatibility: try ProductionRuntimeContractIdentity.load(
@@ -362,6 +364,8 @@ public struct RuntimeClient: Sendable {
             ),
             role: role
         )
+        client.validateInstallation = validateInstallation
+        return client
     }
 
     public static func testing(
@@ -862,6 +866,7 @@ public struct RuntimeClient: Sendable {
         clientInstanceID: CanonicalUUID = CanonicalUUID(value: UUID()),
         timeoutSeconds: Int? = Self.requestTimeoutSeconds
     ) throws -> (Int32, RuntimeHelloAck) {
+        try validateInstallation?()
         if case .ensureRunning = activation {
             _ = try RuntimeBootstrapCoordinator().ensureRunning(
                 for: canonicalUDID,
@@ -1050,11 +1055,28 @@ public struct RuntimeClient: Sendable {
             guard result == 0 else {
                 throw RuntimeClientError.socketUnavailable(errno: errno)
             }
+            // The socket namespace is per UDID, not per app. Never send even
+            // a hello to a generation from another installation.
+            if let validateInstallation {
+                try validateInstallation()
+                try Self.verifyPeer(descriptor, expectedPath: canonicalAppPath.bundlePath + "/Contents/Helpers/PulsePhoneRuntime")
+            }
             return descriptor
         } catch {
             _ = Darwin.close(descriptor)
             throw error
         }
+    }
+
+    static func verifyPeer(_ descriptor: Int32, expectedPath: String) throws {
+        var pid: pid_t = 0
+        var length = socklen_t(MemoryLayout<pid_t>.size)
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard getsockopt(descriptor, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0,
+              length == MemoryLayout<pid_t>.size, pid > 0,
+              path.withUnsafeMutableBytes({ proc_pidpath(pid, $0.baseAddress, UInt32($0.count)) }) > 0,
+              path.withUnsafeBufferPointer({ String(cString: $0.baseAddress!) }) == expectedPath
+        else { throw RuntimeClientError.incompatibleRuntime }
     }
 
     private func configure(

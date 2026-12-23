@@ -71,6 +71,7 @@ let package = Package(
         .target(
             name: "PulsePhoneSDK",
             dependencies: [
+                "PulsePhoneCommandCatalog",
                 "PulsePhoneRuntimeKernel",
                 "PulsePhoneRuntimeState",
                 "PulsePhoneClientCore",
