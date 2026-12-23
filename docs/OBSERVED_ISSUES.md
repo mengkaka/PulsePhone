@@ -1615,6 +1615,7 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
   结束后`stop`与`runtime status`确认`notRunning`，没有遗留进程。
 - 边界：测试时设备上的开发者镜像已由此前会话挂载，新账号的首次运行没有触发镜像下载，不代表冷下载路径已在新账号上验证。`~/Library`须已存在；home或数据目录为symlink时仍fail closed；启动阶段的其他错误仍统一报为`internalFailure`。
 - 证据：`build/observations/obs036-038-closure-20261223/`（`summary.json`及各步envelope、目录与权限记录；应用列表已脱敏为计数）。2026-09-25至2026-10-14的实施、复核与工具链修复过程见 Git 历史。
+- 合并后检查：关闭提交`3738dc2`快进合入`main`后，在Xcode 27.3 (27C47)、Go 1.26.8上`make build`与`make check`均以退出码0通过；Swift测试1126项通过、0失败、5项既有opt-in跳过。日志在同一证据目录的`make-build.log`与`make-check.log`。
 
 ## OBS-039：iOS 26.6 安装签名测试 IPA 在 AFC staging 初始化阶段失败
 
