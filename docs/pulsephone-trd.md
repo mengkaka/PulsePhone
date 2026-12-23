@@ -158,6 +158,7 @@ StreamSession
 | [TRD 07 - Artifact、可观察性与安全](pulsephone-trd/07-artifacts-observability-and-security.md) | 29～34 | PNG ArtifactFD、host path/cache、日志、结果/错误、hard cap、安全与隐私 |
 | [TRD 08 - 交付与验证](pulsephone-trd/08-delivery-and-verification.md) | 35～42 | 分发、许可证、release gate、性能、目录、实施与验证矩阵 |
 | [TRD 09 - Current-Viewport Element Snapshot](pulsephone-trd/09-element-current-viewport.md) | 43～48 | SnapshotFrame、capture provider、并行视觉 analyzer、融合/矫正、结果与生命周期 |
+| [TRD 10 - Public SDK](pulsephone-trd/10-public-sdk.md) | 49～53 | 公共 Swift SDK、外部宿主定位、Runtime 身份、并发与 CLI/GUI 入口约束 |
 
 全局节号 1～48 在整个 TRD 文档域内唯一。专题章节之间可以引用节号，但不能复制另一个章节拥有的精确规则。
 

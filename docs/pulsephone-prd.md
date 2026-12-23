@@ -14,6 +14,8 @@
 
 本文档不记录方案讨论过程，也不保留已经废弃的候选方案。技术实现、进程模型、调度、Wire、Helper、文件布局和安全约束由 `pulsephone-trd.md` 定义。
 
+第二阶段公共 SDK 入口由 TRD 10 定义：外部 Swift 宿主显式定位受支持的已安装 `PulsePhone.app`，通过 `PulsePhoneSDK` 获取设备与调用能力；CLI、GUI 与未来 MCP/Agent 不得旁路该公共入口。SDK 不扩大第一阶段设备或发布兼容性声明。
+
 当前规范优先级如下：
 
 ```text

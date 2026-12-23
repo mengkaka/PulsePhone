@@ -206,6 +206,9 @@ pulse                       unchanged
 
 ## 6. 后续阶段
 
+Stage 2 的公共入口为 `PulsePhoneSDK` Swift library。外部宿主显式绑定已安装的 `PulsePhone.app`，SDK 复用同一 target safety、Runtime compatibility、scheduler 与 lifecycle；CLI/GUI/MCP/Agent 不得直接依赖私有 Runtime、Wire 或 Helper。此入口不允许猜测 App、不接管未知 generation、不引入第二套队列。
+
+
 ```text
 Stage 1  PulsePhone standalone
   -> PRD/TRD implementation

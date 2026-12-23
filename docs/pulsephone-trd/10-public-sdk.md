@@ -1,0 +1,37 @@
+# TRD 10 - Public SDK
+
+> 本章定义 PulsePhone 公共 Swift SDK 的正式工程合同。它不改变第一阶段设备能力、Runtime Wire 或发布口径；SDK 只是同一产品执行链的唯一公共宿主入口。
+
+## 1. 入口与身份
+
+- 产品提供 `PulsePhoneSDK` Swift library product，支持 macOS 14+ Apple Silicon。
+- 外部宿主必须通过 `PulsePhone(appPath:)`（或等价的 `URL` 初始化器）显式指向已安装的 `PulsePhone.app`。SDK 不从调用方可执行文件、PATH、CLI 输出或任意进程猜测产品。
+- SDK 解析并 canonicalize 路径，要求真实文件系统对象为 `PulsePhone.app/Contents/MacOS/PulsePhone`，bundle identifier 为 `com.pulsephone.PulsePhone`，且同一 bundle 的 `Contents/Helpers/PulsePhoneRuntime` 为真实、可执行、非符号链接的普通文件。路径替换、缺失资源、错误 bundle 或不兼容版本必须 fail closed。
+- Runtime 握手继续使用现有 `runtime.compat.v4`、execution catalog hash、wire range、client build/instance、role 和 canonical UDID。SDK 只能复用与显式 app path 绑定的 Runtime；不得接管无法证明属于该 bundle 或目标 UDID 的 generation。
+- `PulsePhone` 可同时被多个外部宿主创建；每个请求仍由现有 per-UDID bootstrap lock、generation identity、scheduler、lifecycle 和 cleanup 合同裁决。SDK 不创建第二套 Runtime 或 queue。
+
+## 2. 公共模型
+
+公共接口只暴露业务模型：`PulsePhone`, `PulsePhoneDevice`, `PulsePhoneDeviceInfo`, `PulsePhoneDeviceStatus`, `PulsePhoneScreenshot`, `PulsePhoneAppInfo`, `PulsePhoneOperationResult`, `PulsePhoneProgress` 和 `PulsePhoneError`。不得暴露 Runtime Wire、Helper、socket、调度对象、私有回执或 `@testable` 依赖。
+
+设备由显式 canonical UDID 绑定。`devices()` 只返回安全发现结果；`device(udid:)` 在执行前重新验证目标身份。写操作不得隐式选择任意手机。
+
+## 3. 结果、超时与取消
+
+- 单次操作返回强类型业务结果；截图返回 bytes、format、sha256、source 和 connection epoch 元数据。
+- 进度通过 `AsyncStream`/回调投影，不把终端文本作为协议。
+- 取消只表示调用方停止等待；若 Runtime 已接受或可能仍执行，SDK 返回 `cancelled` 或 `outcomeUnknown`，不得宣称设备操作已取消或自动重放未知结果。
+- deadline、transport failure、确定失败、目标断连、兼容性失败和 cleanup failure 必须可判别；错误包含稳定 code 和必要安全消息。
+
+## 4. CLI、GUI 与外部消费者
+
+CLI、GUI 和未来 MCP/Agent 只能通过 `PulsePhoneSDK` 的设备执行 facade 进入产品能力。参数解析、CLI 文本/JSON、AppKit 窗口、视频捕获、权限交互仍属于各自适配器；它们不得直接构造 Runtime 请求、启动 Runtime 或调用 Helper。
+
+SDK 运行时复用已安装 app bundle；开发包路径定位与 packaged app 验证分开记录。SDK 本身不实现 MCP、HTTP 服务、其他语言绑定、自带 Runtime 或新的设备业务。
+
+## 5. 验收
+
+- 仓库外 Swift Package consumer 能仅依赖 `PulsePhoneSDK` 构建，并在显式 app path 下请求设备列表、设备信息、Home、Tap 和 screenshot。
+- 缺失/伪造 app、错误 bundle ID、缺失或替换 Runtime helper、目标不存在和 incompatible Runtime 均有稳定 fail-closed 负例。
+- CLI/GUI 的同名生产路径与 SDK 使用相同 target safety、Runtime compatibility、timeout/cancellation、generation ownership 和 cleanup 语义。
+- 真机证据必须明确 app 路径、SDK commit、consumer commit、目标 UDID、环境和结果；组件/mock 不能替代生产证据。
