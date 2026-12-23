@@ -101,6 +101,20 @@ public struct PulsePhoneDeviceStatus: Codable, Equatable, Sendable {
     public let name: String?
 }
 
+public struct PulsePhoneAppInfo: Codable, Equatable, Sendable {
+    public let bundleID: String
+    public let displayName: String?
+    public let version: String?
+    public let applicationType: String
+}
+
+public struct PulsePhoneSessionAttachment: Codable, Equatable, Sendable {
+    public let liveOwnerID: String
+    public let subscriptionID: String
+    public let connectionEpoch: UInt64
+    public let stateRevision: UInt64
+}
+
 public struct PulsePhoneScreenshot: Sendable, Equatable {
     public let pngData: Data
     public let sha256: String
@@ -314,6 +328,55 @@ public struct PulsePhoneDevice: Sendable {
         } catch { throw PulsePhone.map(error) }
     }
 
+    public func openSession() async throws -> PulsePhoneSession {
+        try Task.checkCancellation()
+        do {
+            return PulsePhoneSession(
+                session: try client.openLiveSession(
+                    canonicalUDID: canonicalUDID,
+                    activation: .ensureRunning
+                )
+            )
+        } catch { throw PulsePhone.map(error) }
+    }
+
+    public func apps() async throws -> [PulsePhoneAppInfo] {
+        let value = try await commandValue("app.list")
+        guard let values = value["apps"]?.arrayValue else { return [] }
+        return values.compactMap { item in
+            guard let object = item.objectValue,
+                  let bundleID = object["bundleID"]?.stringValue,
+                  let applicationType = object["applicationType"]?.stringValue
+            else { return nil }
+            return PulsePhoneAppInfo(
+                bundleID: bundleID,
+                displayName: object["displayName"]?.stringValue,
+                version: object["version"]?.stringValue,
+                applicationType: applicationType
+            )
+        }
+    }
+
+    public func launch(bundleID: String, environment: [String: String] = [:]) async throws -> PulsePhoneOperationResult {
+        guard !bundleID.isEmpty else { throw PulsePhoneSDKError.operationFailed(code: "invalidBundleID", message: nil) }
+        var arguments = ["bundleID": bundleID]
+        if !environment.isEmpty {
+            let data = try JSONEncoder().encode(environment)
+            arguments["environment"] = String(decoding: data, as: UTF8.self)
+        }
+        return try await submit("app.launch", arguments: arguments)
+    }
+
+    public func install(ipaAt path: String) async throws -> PulsePhoneOperationResult {
+        guard path.hasPrefix("/"), !path.contains("\0") else { throw PulsePhoneSDKError.operationFailed(code: "invalidIPAPath", message: nil) }
+        return try await submit("app.install", arguments: ["ipaPath": path])
+    }
+
+    public func uninstall(bundleID: String) async throws -> PulsePhoneOperationResult {
+        guard !bundleID.isEmpty else { throw PulsePhoneSDKError.operationFailed(code: "invalidBundleID", message: nil) }
+        return try await submit("app.uninstall", arguments: ["bundleID": bundleID])
+    }
+
     public func home() async throws -> PulsePhoneOperationResult { try await submit("button.home") }
     public func lock() async throws -> PulsePhoneOperationResult { try await submit("button.lock") }
     public func volumeUp() async throws -> PulsePhoneOperationResult { try await submit("button.volumeUp") }
@@ -361,6 +424,35 @@ public struct PulsePhoneDevice: Sendable {
             )
             guard let artifact = response.artifact else { throw PulsePhoneSDKError.operationFailed(code: response.result["error"]?.objectValue?["code"]?.stringValue ?? "missingArtifact", message: nil) }
             return PulsePhoneScreenshot(pngData: Data(artifact.bytes), sha256: StableBytes.sha256Hex(artifact.bytes), source: "device", connectionEpoch: nil)
+        } catch { throw PulsePhone.map(error) }
+    }
+
+    private func commandValue(_ commandID: String, arguments: [String: String] = [:]) async throws -> RepositoryJSONObject {
+        try Task.checkCancellation()
+        do {
+            let actionID = CanonicalUUID(value: UUID())
+            let requestID = CanonicalUUID(value: UUID())
+            let body = try object([
+                ("actionID", .string(actionID.canonicalString)),
+                ("canonicalUDID", .string(canonicalUDID.rawValue)),
+                ("commandID", .string(commandID)),
+                ("normalizedArguments", .object(try object(arguments.map { ($0.key, .string($0.value)) }))),
+            ])
+            let response = try client.request(
+                operation: .commandSubmit,
+                canonicalUDID: canonicalUDID,
+                body: body,
+                activation: .ensureRunning,
+                requestID: requestID,
+                timeoutSeconds: RuntimeClient.commandRequestTimeoutSeconds(commandID)
+            ).result
+            guard response["outcome"]?.stringValue == StandardOutcome.succeeded.rawValue,
+                  let value = response["value"]?.objectValue
+            else {
+                let code = response["error"]?.objectValue?["code"]?.stringValue ?? "runtimeFailed"
+                throw PulsePhoneSDKError.operationFailed(code: code, message: nil)
+            }
+            return value
         } catch { throw PulsePhone.map(error) }
     }
 
@@ -511,5 +603,45 @@ public enum PulsePhoneSDKProductBridge {
         return USBDeviceDiscovery(
             factsProvider: LocalDeviceFactsProbe(executablePath: helper.path)
         )
+    }
+}
+
+public final class PulsePhoneSession: @unchecked Sendable {
+    private let session: ProductionRuntimeLiveSession
+
+    fileprivate init(session: ProductionRuntimeLiveSession) {
+        self.session = session
+    }
+
+    public func attach() throws -> PulsePhoneSessionAttachment {
+        do {
+            let value = try session.attach()
+            return PulsePhoneSessionAttachment(
+                liveOwnerID: value.liveOwnerID.canonicalString,
+                subscriptionID: value.subscriptionID.canonicalString,
+                connectionEpoch: value.connectionEpoch,
+                stateRevision: value.stateRevision
+            )
+        } catch { throw PulsePhone.map(error) }
+    }
+
+    public func submit(commandID: String, arguments: [String: String] = [:]) throws -> PulsePhoneOperationResult {
+        do {
+            let response = try session.submit(
+                commandID: commandID,
+                rawArguments: arguments,
+                actionID: CanonicalUUID(value: UUID())
+            )
+            guard response["outcome"]?.stringValue == StandardOutcome.succeeded.rawValue else {
+                let code = response["error"]?.objectValue?["code"]?.stringValue ?? "runtimeFailed"
+                throw PulsePhoneSDKError.operationFailed(code: code, message: nil)
+            }
+            return PulsePhoneOperationResult(commandID: commandID, commitState: response["commitState"]?.stringValue ?? "committed")
+        } catch { throw PulsePhone.map(error) }
+    }
+
+    public func close() throws {
+        do { try session.close() }
+        catch { throw PulsePhone.map(error) }
     }
 }
