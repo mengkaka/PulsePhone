@@ -68,9 +68,10 @@
 | `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
 | `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `resolved` | 2026-12-23 双 Helper 通道隔离已修复，owner 接受现有验证并免除额外真机复验 |
 | `OBS-044` | 同一 Live 会话展开后仍沿用外屏比例 | High | `investigating` | 2026-12-23，同一 Live 双向换屏通过，换屏中手势取消待验 |
-| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `investigating` | 2026-12-23，内屏失败→外屏成功→内屏失败；待隔离面板和方向 |
+| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `investigating` | 2026-12-23，内屏横向和倒竖向均失败；待对照内屏正竖向 |
 | `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `investigating` | 2026-12-23，双向捕获通过；外屏 Live 关闭与一次超时待复核 |
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `open` | 2026-12-23，保留用户拖动后的位置，独立于 Duo 触控 |
+| `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `investigating` | 2026-12-23，平放时 Xcode 对照同样未旋转，待直立对照 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1691,7 +1692,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 状态：`investigating`，High，2026-12-23。合同：PRD §8.4、TRD 01 §7.3、06 §27.1.4。
 - 同 OBS-044 设备。连接 epoch 2/3/4，独立查询成功仍报告 1398×2034 portrait，展开后 Live 为横向，持续 `Controls awaiting geometry`；非单纯旧缓存。现有 helper 仅认唯一内建 primary。
 - 计划与关闭：核实活动显示、方向和 HID 目标；歧义不猜，验证折叠和展开时的 GUI/CLI 准确落点、换屏旧输入失效及普通单屏回归。2026-12-23 只读 Helper 真机探针：外屏 primary=true/active=false，内屏 primary=false/active=true，rot90，nativeSize 1878×2670。`fe97781` 后按唯一活动内建屏取几何，Helper 真机已返回 landscapeRight 2670×1878；歧义/外接屏/单屏回归通过。实现 `e38c63d`、`2b4c2f2`。`9b02a38` 已验证仅在交互几何和视频一致后才启用坐标，不能据此断言 HID 命中内屏。
-- 2026-12-23 同 OBS-044 开发包。计算器内屏 Live 点 7 无效，真机手点 8 可见；外屏 CLI 点 9、3，Live 点 7、5、1，真机显示 893,751。再展开后，活动内屏 `landscapeRight` 2670×1878，重新识别数字 7，CLI acknowledged、Live 记录 p0/p1，均无输入。两次点击前后 PNG SHA-256 均为 `3008c538bed6bff1def0206bd9d7640eb1d5be46b7718654ce2958363e287f75`。普通点击使用 Universal HID，不能从边缘手势的 Indigo target 推断原因。单次 `rotate --direction left` 回报 landscapeLeft，但实际仍 landscapeRight（visibleOrientationConfirmed=false）。下一步：保持展开，物理转到竖屏，用新坐标对照 CLI/Live，区分方向和面板因素。
+- 2026-12-23 同 OBS-044 开发包。计算器内屏 Live 点 7 无效，真机手点 8 可见；外屏 CLI 点 9、3，Live 点 7、5、1，真机显示 893,751。再展开后，活动内屏 `landscapeRight` 2670×1878，重新识别数字 7，CLI acknowledged、Live 记录 p0/p1，均无输入。两次点击前后 PNG SHA-256 均为 `3008c538bed6bff1def0206bd9d7640eb1d5be46b7718654ce2958363e287f75`。普通点击使用 Universal HID，不能从边缘手势的 Indigo target 推断原因。单次 `rotate --direction left` 回报 landscapeLeft，但实际仍 landscapeRight（visibleOrientationConfirmed=false）。
+- 2026-12-23 同包同窗口，物理旋转后视频 1432×2034，活动内屏 `rot180`（portraitUpsideDown，1878×2670），并非外屏成功时的 `rot0`。截图 2007×2853，Element 24 个元素、未降级。以新坐标 CLI 点 7 收到 acknowledged，Live 鼠标点 3 有 p0/p1；前后截图 SHA-256 均为 `009105fa74179f5204dfaeabf0ebf11c5f8d83330c0c537ffee9d183b46a194b`，计算器仍为 893,751。仅排除横屏独有故障；不能据此断言发往外屏。下一步：保持展开，真机直立至内屏 `rot0` 后复测，消除方向投影差异。
 
 ## OBS-046：展开时截图全黑且 Element 返回空结果
 
@@ -1705,3 +1707,9 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 状态：`open`，Low，2026-12-23。关联：PRD Live 窗口几何，TRD 06 §27.1.5。不阻塞 OBS-044～046。
 - 用户复现：窗口拖到桌面左上角后展开 Duo，尺寸正确但窗口回到屏幕中央；横竖屏切换也会发生。`v0.2.4` (`ecba544`) 已存在：`ProductionGUIHost.applyWindowReservation` 使用 `windowFrame(for:window:)`，每次按 visibleFrame.midX/midY 重新居中，未区分首次放置与后续尺寸调整。
 - 下一步：先补窗口位置合同。建议仅首次居中，后续保持窗口左上角，超出当前屏幕可用区域时仅作必要平移。回归普通横竖屏、Duo 双向换屏、边界和多显示器，验证画布比例、用户调整的尺寸和全屏行为不退化。
+
+## OBS-048：Duo 展开时旋转命令未改变活动屏方向
+
+- 状态：`investigating`，Medium，2026-12-23。合同：PRD §8.5、TRD 06 §27.1.4。与 OBS-009 的相对/绝对请求错误不同，当前实现每次仅发一次相对旋转。影响是没有可见转屏，不是将回执误报为可见成功。
+- 同 OBS-044 设备、计算器、开发包 0.2.4 (4) `2b4c2f2`。横向请求 left，响应 landscapeLeft，实际仍 landscapeRight。物理转为倒竖屏后，方向锁关闭，Xcode 报 faceUp；请求 right，响应 portraitUpsideDown，3 次采样（275 ms）未变，`visibleOrientationConfirmed=false`。Xcode 27.3 (27C47) `devicectl` 699.4 独立请求 right 也未转屏。两组请求前、后和延迟复核，外屏 inactive/rot0，内屏 active/rot180；截图与 OBS-045 倒竖向哈希一致。未观察到仅延长确认窗口即可解决的证据。
+- 方向请求针对设备，确认读取活动屏；暂不能区分平放姿态、前台应用与双屏设备限制。下一步：同一 App、展开且非平放，核对设备方向、两面板实际方向、Live 和截图，对比单次相对旋转。关闭需确认可达方向及不可达时的反馈语义，不以响应值覆盖实际几何。
