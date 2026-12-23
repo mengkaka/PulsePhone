@@ -1714,6 +1714,7 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 状态：`investigating`，Low，2026-12-23。关联：PRD Live 窗口几何，TRD 06 §27.1.5。不阻塞 OBS-044～046。
 - 用户复现：窗口拖到桌面左上角后展开 Duo，尺寸正确但窗口回到屏幕中央；横竖屏切换也会发生。`v0.2.4` (`ecba544`) 已存在：`ProductionGUIHost.applyWindowReservation` 使用 `windowFrame(for:window:)`，每次按 visibleFrame.midX/midY 重新居中，未区分首次放置与后续尺寸调整。
 - 2026-12-23 合同：仅首次居中，后续保持窗口左上角，超出当前屏幕可用区域时仅作必要平移。下一步：在 windowed reservation 保留左上角，回归普通横竖屏、Duo 双向换屏、边界和多显示器，验证画布比例、用户调整的尺寸和全屏行为不退化。
+- 2026-12-23 合同 `02488a7`，实现仅首次居中；先读当前 frame 再更新 minimum，保持 (minX, maxY)，复用已有逐轴边界限制，不在 fullscreen 或 live resize 期间设置 frame。负坐标屏、双向尺寸、边界、重复应用及真实 AppKit 窗口移至左上角后转横屏通过，GUIHost 230 项通过（`build/duo-position{,-gui}.log`）。下一步：结合 OBS-045 新开发包真机切换检查位置与触控。
 
 ## OBS-048：Duo 展开时旋转命令未改变活动屏方向
 

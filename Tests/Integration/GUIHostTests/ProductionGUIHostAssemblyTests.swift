@@ -1452,6 +1452,42 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         )
     }
 
+    func testReservationCentersOnceThenPreservesTopLeftAcrossPanelChanges() {
+        let screen = NSRect(x: -1_440, y: -100, width: 1_440, height: 900)
+        let cover = NSSize(width: 375, height: 637)
+        let inner = NSSize(width: 533, height: 467)
+        let initial = ProductionLiveWindowSizing.reservationFrame(
+            size: cover, visibleFrame: screen, preserving: nil
+        )
+        XCTAssertEqual(initial.midX, screen.midX)
+        XCTAssertEqual(initial.midY, screen.midY)
+        var frame = NSRect(x: -1_400, y: 123, width: cover.width, height: cover.height)
+        for size in [inner, inner, cover, inner, cover] {
+            frame = ProductionLiveWindowSizing.reservationFrame(
+                size: size, visibleFrame: screen, preserving: frame
+            )
+            XCTAssertEqual(frame.minX, -1_400)
+            XCTAssertEqual(frame.maxY, 760)
+            XCTAssertEqual(frame.size, size)
+        }
+    }
+
+    func testReservationMovesOnlyAsFarAsNeededOnCurrentScreen() {
+        let screen = NSRect(x: 100, y: 40, width: 1_000, height: 800)
+        let size = NSSize(width: 600, height: 500)
+        for (origin, expected) in [
+            (NSPoint(x: 700, y: 400), NSPoint(x: 500, y: 200)),
+            (NSPoint(x: 200, y: 100), NSPoint(x: 200, y: 40)),
+            (NSPoint(x: -200, y: 700), NSPoint(x: 100, y: 340)),
+        ] {
+            let actual = ProductionLiveWindowSizing.reservationFrame(
+                size: size, visibleFrame: screen,
+                preserving: NSRect(origin: origin, size: NSSize(width: 400, height: 300))
+            )
+            XCTAssertEqual(actual, NSRect(origin: expected, size: size))
+        }
+    }
+
     func testLiveWindowSizingReconcilesPartialAxisAdoption() {
         let reference = NSRect(x: 100, y: 100, width: 400, height: 700)
         let expected = NSSize(width: 360, height: 800)
@@ -2571,6 +2607,9 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         )
         XCTAssertEqual(availabilityOverlay.frame, videoCanvas.frame)
 
+        let screen = try XCTUnwrap(window.screen).visibleFrame
+        window.setFrameTopLeftPoint(NSPoint(x: screen.minX, y: screen.maxY))
+        let placed = window.frame
         try controller.applyRuntimeGeometry(
             DisplayGeometryDTO(
                 connectionEpoch: 7,
@@ -2587,6 +2626,8 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
             interactionCanvas: interactionCanvas,
             ratio: 2_532.0 / 1_170.0
         )
+        XCTAssertEqual(window.frame.minX, placed.minX, accuracy: 0.5)
+        XCTAssertEqual(window.frame.maxY, placed.maxY, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(
             window.contentMinSize.height - sourceControls.bounds.height,
             LiveWindowReservation.minimumCanvasShortEdge - 0.5

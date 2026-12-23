@@ -687,7 +687,7 @@ struct ProductionLiveWindowSizing {
             return (adoptedMin + adoptedMax - expectedLength) / 2
         }
 
-        var origin = NSPoint(
+        let origin = NSPoint(
             x: reconciledOrigin(
                 referenceMin: referenceFrame.minX,
                 referenceMax: referenceFrame.maxX,
@@ -705,6 +705,31 @@ struct ProductionLiveWindowSizing {
                 expectedLength: expectedFrameSize.height
             )
         )
+        return boundedFrame(origin: origin, size: expectedFrameSize, visibleFrame: visibleFrame)
+    }
+
+    static func reservationFrame(
+        size: NSSize,
+        visibleFrame: NSRect,
+        preserving previousFrame: NSRect?
+    ) -> NSRect {
+        guard let previousFrame else {
+            return NSRect(
+                x: visibleFrame.midX - size.width / 2,
+                y: visibleFrame.midY - size.height / 2,
+                width: size.width, height: size.height
+            )
+        }
+        let origin = NSPoint(x: previousFrame.minX, y: previousFrame.maxY - size.height)
+        return boundedFrame(origin: origin, size: size, visibleFrame: visibleFrame)
+    }
+
+    private static func boundedFrame(
+        origin: NSPoint,
+        size expectedFrameSize: NSSize,
+        visibleFrame: NSRect
+    ) -> NSRect {
+        var origin = origin
         if visibleFrame.width >= expectedFrameSize.width {
             origin.x = min(
                 max(origin.x, visibleFrame.minX),

@@ -5234,6 +5234,8 @@ public final class ProductionGUIHostWindowController:
         ))
         refreshAvailabilityOverlay(in: state)
         guard state.liveModel.windowState == .windowed else { return }
+        // Changing contentMinSize can itself move the frame in AppKit.
+        let previousFrame = state.window.frame
         updateWindowContentMinimumSize(in: state)
         let revision = state.liveModel.reservationRevision
         if state.windowReservationRevision != revision {
@@ -5243,7 +5245,9 @@ public final class ProductionGUIHostWindowController:
         guard state.windowReservationAttempts < 2 else { return }
         state.windowReservationAttempts += 1
         state.window.setFrame(
-            Self.windowFrame(for: reservation, window: state.window),
+            Self.windowFrame(
+                for: reservation, window: state.window, preserving: previousFrame
+            ),
             display: true,
             animate: false
         )
@@ -5721,7 +5725,8 @@ public final class ProductionGUIHostWindowController:
     @MainActor
     private static func windowFrame(
         for reservation: LiveWindowReservation,
-        window: NSWindow
+        window: NSWindow,
+        preserving previousFrame: NSRect? = nil
     ) -> NSRect {
         let visibleFrame = nsRect(reservation.screenVisibleFrame)
         let desiredContentSize = NSSize(
@@ -5760,11 +5765,10 @@ public final class ProductionGUIHostWindowController:
             origin: .zero,
             size: boundedContentSize
         )).size
-        return NSRect(
-            x: visibleFrame.midX - boundedFrameSize.width / 2,
-            y: visibleFrame.midY - boundedFrameSize.height / 2,
-            width: boundedFrameSize.width,
-            height: boundedFrameSize.height
+        return ProductionLiveWindowSizing.reservationFrame(
+            size: boundedFrameSize,
+            visibleFrame: visibleFrame,
+            preserving: previousFrame
         )
     }
 
