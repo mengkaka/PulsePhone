@@ -51,6 +51,64 @@ final class LocalDeviceQueryTests: XCTestCase {
         XCTAssertEqual(result.canonicalUDID.rawValue, "BBBB")
     }
 
+    func testDeviceInfoWithOnlyAnIPadConnectedFailsClosedAsNoDeviceConnected() throws {
+        let queries = LocalDeviceQueries(snapshot: try makeSnapshot([
+            device("AAAA", deviceClass: "iPad"),
+            device("BBBB", deviceClass: "iPad"),
+        ]))
+        XCTAssertThrowsError(try queries.deviceInfo()) { error in
+            XCTAssertEqual(error as? LocalDeviceQueryError, .noDeviceConnected)
+        }
+        XCTAssertThrowsError(try queries.deviceStatus()) { error in
+            XCTAssertEqual(error as? LocalDeviceQueryError, .noDeviceConnected)
+        }
+    }
+
+    func testDeviceInfoExplicitIPadTargetIsReportedWithItsOwnClass() throws {
+        let queries = LocalDeviceQueries(snapshot: try makeSnapshot([
+            device("AAAA", name: "Pad", deviceClass: "iPad"),
+        ]))
+        let result = try queries.deviceInfo(
+            canonicalUDID: CanonicalUDID(canonicalString: "AAAA")
+        )
+        XCTAssertEqual(result.canonicalUDID.rawValue, "AAAA")
+        XCTAssertEqual(result.deviceClass, "iPad")
+        XCTAssertEqual(result.name, "Pad")
+        XCTAssertEqual(result.probeProvenance, .snapshot)
+        let human = try DeviceInfoCommand(queries: queries).run(outputMode: .human)
+        XCTAssertTrue(human.contains("Class: iPad"))
+        XCTAssertFalse(human.contains("Class: iPhone"))
+    }
+
+    func testDevicesListsIPadByDeviceClassWithoutASupportedField() throws {
+        let queries = LocalDeviceQueries(snapshot: try makeSnapshot([
+            device("AAAA", name: "Pad", deviceClass: "iPad"),
+            device("BBBB", name: "Phone"),
+        ]))
+        let result = try queries.devices()
+        XCTAssertEqual(result.devices.map(\.deviceClass), ["iPad", "iPhone"])
+
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(
+                with: Data(try DevicesCommand(queries: queries).run(outputMode: .json).utf8)
+            ) as? [String: Any]
+        )
+        let rows = try XCTUnwrap(object["devices"] as? [[String: Any]])
+        XCTAssertEqual(rows.map { $0["deviceClass"] as? String }, ["iPad", "iPhone"])
+        for row in rows {
+            XCTAssertEqual(
+                Set(row.keys),
+                ["canonicalUDID", "deviceClass", "name", "osBuild", "osVersion"]
+            )
+        }
+        XCTAssertEqual(
+            try DevicesCommand(queries: queries).run(outputMode: .human),
+            "UDID\tNAME\tCLASS\tOS\tBUILD\n" +
+                "AAAA\tPad\tiPad\t17.0\t21A000\n" +
+                "BBBB\tPhone\tiPhone\t17.0\t21A000"
+        )
+    }
+
     func testDiscoveryBackedInfoReportsFactsProbeProvenance() throws {
         let provider = RecordingFactsProvider(
             rawDevices: [raw(1, "AAAA")],

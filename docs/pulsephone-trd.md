@@ -10,7 +10,7 @@
 >
 > Standard Error Registry：`standard-errors.v3-20260822`
 >
-> Planner Contract：`planner-contract.v8-20261016`
+> Planner Contract：`planner-contract.v9-20261223`
 >
 > 默认交付规范：`default-product-delivery.v1-20260722`
 

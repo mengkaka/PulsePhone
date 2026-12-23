@@ -116,6 +116,12 @@ public enum CompatibilityDisposition: Equatable, Sendable {
 }
 
 public enum CommandCompatibility {
+  /// Device classes the evaluator accepts as a target. This is the
+  /// `targetCompatibility` set, not the default-selection set: only
+  /// iPhone is default-eligible (`DeviceEligibility.isDefaultEligible`),
+  /// and iPad carries no verified or released capability claim.
+  public static let targetCompatibleDeviceClasses: Set<String> = ["iPhone", "iPad"]
+
   public static func evaluate(
     rule: CompatibilityRuleDescriptor,
     facts: DeviceFactsSnapshot?
@@ -127,7 +133,7 @@ public enum CommandCompatibility {
     guard let facts else {
       return .unknown(reason: "deviceFactsUnavailable")
     }
-    guard facts.deviceClass == "iPhone" else {
+    guard Self.targetCompatibleDeviceClasses.contains(facts.deviceClass) else {
       return .incompatible(reason: "unsupportedDeviceClass")
     }
     if let minimum = uint64(rule.parameters["minimumOSMajor"]), facts.osMajor < minimum {

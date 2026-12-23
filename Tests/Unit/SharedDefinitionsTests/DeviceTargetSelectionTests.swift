@@ -69,6 +69,61 @@ final class DeviceTargetSelectionTests: XCTestCase {
         XCTAssertFalse(snapshot.devices.contains { $0.rawTransportUDID == "WIRELESS" })
     }
 
+    func testIPadOnlySnapshotHasNoDefaultTargetButBindsExplicitly() throws {
+        let snapshot = try materialize([
+            (1, "IPAD", "iPad"),
+            (2, "IPAD2", "iPad"),
+        ])
+
+        XCTAssertTrue(DeviceEligibility.defaultEligibleDevices(in: snapshot).isEmpty)
+        XCTAssertFalse(snapshot.devices.isEmpty)
+        XCTAssertThrowsError(
+            try DeviceTargetSelector.select(from: snapshot)
+        ) { error in
+            XCTAssertEqual(error as? DeviceTargetSelectorError, .noDeviceConnected)
+        }
+
+        let explicit = try DeviceTargetSelector.select(
+            explicit: CanonicalUDID(canonicalString: "IPAD2"),
+            from: snapshot
+        )
+        XCTAssertEqual(explicit.source, .explicit)
+        XCTAssertEqual(explicit.device.canonicalUDID.rawValue, "IPAD2")
+        XCTAssertEqual(explicit.device.rawTransportUDID, "IPAD2")
+        XCTAssertEqual(explicit.device.deviceID, 2)
+        XCTAssertEqual(explicit.device.facts.deviceClass, "iPad")
+    }
+
+    func testDefaultSelectionIgnoresIPadWhenAnIPhoneIsConnected() throws {
+        let snapshot = try materialize([
+            (1, "IPAD", "iPad"),
+            (2, "B", "iPhone"),
+            (3, "A", "iPhone"),
+        ])
+
+        XCTAssertEqual(
+            DeviceEligibility.defaultEligibleDevices(in: snapshot)
+                .map(\.canonicalUDID.rawValue),
+            ["A", "B"]
+        )
+        XCTAssertEqual(
+            try DeviceTargetSelector.select(from: snapshot)
+                .device.canonicalUDID.rawValue,
+            "A"
+        )
+        XCTAssertEqual(
+            snapshot.canonicalUDIDs.map(\.rawValue),
+            ["A", "B", "IPAD"]
+        )
+        XCTAssertEqual(
+            try DeviceTargetSelector.select(
+                explicit: CanonicalUDID(canonicalString: "IPAD"),
+                from: snapshot
+            ).device.facts.deviceClass,
+            "iPad"
+        )
+    }
+
     func testTargetBindingFixture() throws {
         let fixture = try loadFixture("T-021/target-binding-l4")
         let input = try fixture.decodeInput(SelectionInput.self)
@@ -150,6 +205,24 @@ final class DeviceTargetSelectionTests: XCTestCase {
             uniqueKeysWithValues: input.devices.map {
                 ($0.rawTransportUDID, $0.deviceClass)
             }
+        )
+        return try USBDeviceDiscovery.materialize(snapshot) { device in
+            facts(
+                rawUDID: device.rawTransportUDID,
+                deviceClass: factsByRaw[device.rawTransportUDID]!
+            )
+        }
+    }
+
+    private func materialize(
+        _ devices: [(deviceID: UInt64, rawTransportUDID: String, deviceClass: String)]
+    ) throws -> USBDiscoverySnapshot {
+        let snapshot = RawDiscoverySnapshot(
+            observedAtMonotonicNanoseconds: 42,
+            devices: devices.map { raw($0.deviceID, $0.rawTransportUDID, .usb) }
+        )
+        let factsByRaw = Dictionary(
+            uniqueKeysWithValues: devices.map { ($0.rawTransportUDID, $0.deviceClass) }
         )
         return try USBDeviceDiscovery.materialize(snapshot) { device in
             facts(

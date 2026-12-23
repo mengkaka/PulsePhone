@@ -1,7 +1,7 @@
 import PulsePhoneCommandCatalog
 
 public enum PlannerContractVersion {
-  public static let current = "planner-contract.v8-20261016"
+  public static let current = "planner-contract.v9-20261223"
 
   public static func identity(version: String = current) -> PlannerContractIdentity {
     PlannerContractIdentity(
@@ -34,12 +34,12 @@ public enum PlannerContractVersion {
         ),
         PlannerRuleIdentity(
           parameters: [
-            "deviceClass": .string("iPhone"),
+            "deviceClass": .stringSet(CommandCompatibility.targetCompatibleDeviceClasses.sorted()),
             "missingFactsDisposition": .string("unknown"),
             "transportMatch": .string("intersection"),
           ],
           ruleID: "planner.compatibility-evaluator.v1",
-          ruleVersion: 1
+          ruleVersion: 2
         ),
         PlannerRuleIdentity(
           parameters: [

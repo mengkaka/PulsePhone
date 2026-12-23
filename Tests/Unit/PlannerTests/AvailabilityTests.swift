@@ -22,6 +22,61 @@ private struct AvailabilityFixture: Decodable {
 }
 
 final class AvailabilityTests: XCTestCase {
+  func testCompatibilityEvaluatorAcceptsIPadAsTargetButNotOtherClasses() {
+    let rule = CompatibilityRuleDescriptor(
+      parameters: [
+        "deviceRequired": .bool(true),
+        "minimumOSMajor": .uint64(14),
+        "transportIDs": .strings(["rsd", "usb"]),
+      ],
+      ruleID: "test.compatibility.ipad-target",
+      ruleVersion: 1
+    )
+    func evaluate(_ deviceClass: String, osMajor: UInt64 = 26) -> CompatibilityDisposition {
+      CommandCompatibility.evaluate(
+        rule: rule,
+        facts: DeviceFactsSnapshot(
+          deviceClass: deviceClass, osMajor: osMajor, transportIDs: ["rsd", "usb"]
+        )
+      )
+    }
+    XCTAssertEqual(evaluate("iPhone"), .compatible)
+    XCTAssertEqual(evaluate("iPad"), .compatible)
+    XCTAssertEqual(evaluate("iPod"), .incompatible(reason: "unsupportedDeviceClass"))
+    XCTAssertEqual(evaluate("Apple TV"), .incompatible(reason: "unsupportedDeviceClass"))
+    // iPad is target-compatible only; OS/transport rules apply exactly as for iPhone.
+    XCTAssertEqual(evaluate("iPad", osMajor: 13), .incompatible(reason: "unsupportedOSVersion"))
+    XCTAssertEqual(
+      CommandCompatibility.evaluate(
+        rule: rule,
+        facts: DeviceFactsSnapshot(deviceClass: "iPad", osMajor: 26, transportIDs: [])
+      ),
+      .incompatible(reason: "unsupportedTransport")
+    )
+    XCTAssertEqual(
+      CommandCompatibility.evaluate(rule: rule, facts: nil),
+      .unknown(reason: "deviceFactsUnavailable")
+    )
+    XCTAssertEqual(CommandCompatibility.targetCompatibleDeviceClasses, ["iPhone", "iPad"])
+  }
+
+  func testPlannerContractIdentityDeclaresEvaluatorDeviceClasses() throws {
+    let rule = XCTUnwrap(
+      PlannerContractVersion.identity().rules.first {
+        $0.ruleID == "planner.compatibility-evaluator.v1"
+      }
+    )
+    XCTAssertEqual(rule.ruleVersion, 2)
+    XCTAssertEqual(
+      rule.parameters["deviceClass"],
+      .stringSet(CommandCompatibility.targetCompatibleDeviceClasses.sorted())
+    )
+    XCTAssertEqual(
+      rule.parameters["deviceClass"],
+      .stringSet(["iPad", "iPhone"])
+    )
+  }
+
   func testCatalogCompatibleAndEffectiveLayers() throws {
     let catalog = try loadExpandedCatalog()
     let planner = CommandPlanner(catalog: catalog)

@@ -306,7 +306,7 @@ public final class RuntimeClientElementSnapshotInterruption: @unchecked Sendable
 public enum ProductionRuntimeContractIdentity {
     public static let runtimeCompatibilityID = "runtime.compat.v4"
     public static let executionCatalogHash =
-        "83978f23bf5f67e4e64c24ceec7ee47c183959852cc66d97ce3c568efacd5774"
+        "aa295c95bd4eedc80ff9b41709f9858ef5d1942149b13ecc883860e775cca2db"
 
     public static func load(
         resourcesURL: URL
