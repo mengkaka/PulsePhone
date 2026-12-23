@@ -765,6 +765,38 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
     }
 
     @MainActor
+    func testSameSizeHalfTurnRejectsQueuedInputWithoutReplaying() async throws {
+        let reversed = try DisplayGeometryDTO(
+            connectionEpoch: 7, geometryRevision: 2, logicalHeight: 100,
+            logicalWidth: 100, orientation: .portraitUpsideDown
+        )
+        let harness = try await makePointerHarness(
+            targetID: "DUO-POINTER-HALF-TURN",
+            configure: {
+                $0.acceptNextPointerGeometry(reversed)
+                $0.blockNextPointerOpen()
+            }
+        )
+        let point = PointerViewPoint(x: 50, y: 50)
+        let rect = harness.interaction.visibleImageRect()
+        for _ in 0..<2 {
+            XCTAssertTrue(harness.interaction.pointerBegan?(point, rect) == true)
+            XCTAssertTrue(harness.interaction.pointerEnded?(point, rect) == true)
+        }
+        try await waitUntil { harness.session.events.contains("pointer.open.blocked") }
+        harness.session.releaseBlockedPointerOpen()
+        try await waitUntil { harness.session.ownedStreamCount == 0 && harness.session.events.contains("pointer.open") }
+        try harness.controller.applyRuntimeGeometry(reversed, toWindow: try XCTUnwrap(harness.window.identifier?.rawValue))
+        XCTAssertTrue(harness.interaction.pointerBegan?(point, rect) == true)
+        XCTAssertTrue(harness.interaction.pointerEnded?(point, rect) == true)
+        try await waitUntil { harness.session.events.contains("pointer.close.1") }
+        XCTAssertEqual(harness.session.events.filter { $0 == "pointer.open" }.count, 2)
+        XCTAssertEqual(harness.session.events.filter { $0.hasPrefix("pointer.geometry.") },
+                       ["pointer.geometry.2", "pointer.geometry.2"])
+        try await closePointerHarness(harness)
+    }
+
+    @MainActor
     func testPointerOpenFailureAllowsNextGesture() async throws {
         let harness = try await makePointerHarness(
             targetID: "M2031-POINTER-OPEN-RECOVERY",

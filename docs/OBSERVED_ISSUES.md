@@ -1696,7 +1696,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 2026-12-23 同包同窗口，物理旋转后视频 1432×2034，活动内屏 `rot180`（portraitUpsideDown，1878×2670），并非外屏成功时的 `rot0`。截图 2007×2853，Element 24 个元素、未降级。以新坐标 CLI 点 7 收到 acknowledged，Live 鼠标点 3 有 p0/p1；前后截图 SHA-256 均为 `009105fa74179f5204dfaeabf0ebf11c5f8d83330c0c537ffee9d183b46a194b`，计算器仍为 893,751。仅排除横屏独有故障；不能据此断言发往外屏。
 - 2026-12-23 同包同窗口，活动内屏 `rot0` 与外屏成功时方向相同。Element revision 63、portrait 1878×2670，2007×2853 标注图 24 元素未降级，目视与 Live 计算器一致。CLI 按新坐标点 7 acknowledged，Live 点 3 出现 Touch unavailable；点击前后读数 893,751，PNG SHA-256 均为 `7cf28e7a8b2731158443ee7727b7280bf5d9d8952f205e2cf21fc333d068fb35`。CLI 无效不局限于旋转投影；Live 本次只有 p0，18 ms 后 `streamOpen/capabilityUnavailable`，无 p1，不能算作已发送。GUI 最后记录采用 revision 62 portraitUpsideDown，未见随后同宽高的正竖向更新。
 - 2026-12-23 直立、展开且内屏 rot0，`2b4c2f2` 同源 Go Helper 独立新建连接（临时 `go test -overlay`，非 packaged 验收）。Element revision 66 重新定位 7，直接调用 `Backend.touch`，按下 110 ms 后释放，`coredevice.normalTouch` acknowledged。前后仅中心圆点区域 2654 像素变化，目视读数仍 893,751；调用后 PNG SHA-256 `cfc596e70140f103317a90d4898433e40b6366377c9a2dd1a2366c24330f1c80` 与只做旋转的新连接截图完全相同。无需经过 GUI 或复用旧 HID 连接也能复现，尚不能断言投往哪块屏。
-- 2026-12-23 根因：Duo 同时提供两个内建 touchscreen。按 HID displayUUID 对照活动面板 uniqueId，原 CLI 和 Live 固定的 257 实为非活动外屏；本次内屏为 258。独立 Helper 只改目标，正竖屏点 7（110 ms），计算器 893,751 → 8,937,517，截图 SHA-256 `86cd6879caea722e6be35876f0f3b56e3878aedeb2bbee67159275b512aa24ec`，已目视复核。下一步：按 PRD §8.4、TRD 05/06 动态匹配并锁定手势目标，补同尺寸反转开流拒绝后的安全恢复及回归。
+- 2026-12-23 根因：Duo 同时提供两个内建 touchscreen。按 HID displayUUID 对照活动面板 uniqueId，原 CLI 和 Live 固定的 257 实为非活动外屏；本次内屏为 258。独立 Helper 只改目标，正竖屏点 7（110 ms），计算器 893,751 → 8,937,517，截图 SHA-256 `86cd6879caea722e6be35876f0f3b56e3878aedeb2bbee67159275b512aa24ec`，已目视复核。合同 `56c6855`。
+- 2026-12-23 实现：多内建屏按活动屏标识和投影几何选择唯一触控服务，单手势固定至释放。Live 开流冲突丢弃旧队列，复用当前 capture activation 刷新，不重放。`go test ./...` 及 Swift 定向 5 项通过（`build/duo-target-{go,swift}.log`），覆盖乱序/缺失/重复目标、换屏释放、单屏快路径、同尺寸反转拒绝与下一手势。下一步：完整检查及新包 GUI/CLI 实体落点、跨屏验证。
 
 ## OBS-046：展开时截图全黑且 Element 返回空结果
 

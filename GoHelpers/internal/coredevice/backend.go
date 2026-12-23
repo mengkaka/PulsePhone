@@ -192,6 +192,7 @@ type Backend struct {
 	openAXAuditScreenshot      screenshotProviderFactory
 	openPasteboardService      func(time.Time) (*CoreDeviceService, error)
 	openScreenshotService      func(deadline time.Time) (screenshotCaptureService, error)
+	builtInCount               int
 	captureInventory           func(time.Time) ([]map[string]any, error)
 	openDisplayGeometryService func(deadline time.Time) (*CoreDeviceService, error)
 	invokeDisplayGeometry      func(*CoreDeviceService, time.Time) (map[string]any, error)
@@ -315,6 +316,7 @@ func (backend *Backend) Close() error {
 	backend.services = nil
 	backend.streams = nil
 	backend.resetKeyboardLocked()
+	backend.builtInCount = 0
 	backend.tunnel = nil
 	screenshotProviders := backend.takeScreenshotProvidersLocked()
 	backend.mu.Unlock()
@@ -531,6 +533,7 @@ func (backend *Backend) Reattach(connectionEpoch uint64) error {
 	}
 	backend.mu.Lock()
 	backend.connectionEpoch = connectionEpoch
+	backend.builtInCount = 0
 	backend.tunnel = nil
 	backend.services = make(map[string]*CoreDeviceService)
 	backend.streams = make(map[string]*backendStream)
@@ -550,6 +553,7 @@ func (backend *Backend) RetireGeneration(reason string) error {
 	for _, stream := range backend.streams {
 		streams = append(streams, stream)
 	}
+	backend.builtInCount = 0
 	backend.tunnel = nil
 	backend.services = make(map[string]*CoreDeviceService)
 	backend.streams = make(map[string]*backendStream)
@@ -794,6 +798,7 @@ type backendStream struct {
 	interactionID     string
 	hid               *CoreDeviceService
 	pointer           *CoreDeviceService
+	touchID           uint64
 	keyboardID        uint64
 	pointerActive     bool
 	pointerEdge       string
@@ -831,6 +836,10 @@ func (backend *Backend) OpenStream(message protocol.Message, deadline time.Time)
 		lastY:             32768,
 	}
 	if route == "coredevice.pointerStream" {
+		stream.touchID, err = backend.touchTarget(hid, streamPayload, deadline)
+		if err != nil {
+			return &ProductError{Code: "capabilityUnavailable", Stage: "openingInputService"}
+		}
 		stream.pointer, err = backend.service(coreDeviceServiceButton, deadline)
 		if err != nil {
 			return &ProductError{Code: "developerServicesUnavailable", Stage: "openingInputService"}
@@ -949,14 +958,14 @@ func (backend *Backend) sendPointerFrame(stream *backendStream, kind string, x, 
 	if kind == "end" || kind == "cancel" {
 		state = 0x02
 	}
-	return sendUniversalReport(stream.hid, 257, buildTouchscreenReport(state, x, y))
+	return sendUniversalReport(stream.hid, stream.touchID, buildTouchscreenReport(state, x, y))
 }
 
 func (backend *Backend) releasePointer(stream *backendStream) error {
 	if stream.pointerIndigo {
 		return backend.sendIndigoDigitizerEvent(stream.pointer, stream.lastX, stream.lastY, 2, pointerEdgeCode(stream.pointerEdge))
 	}
-	return sendUniversalReport(stream.hid, 257, buildTouchscreenReport(0x02, stream.lastX, stream.lastY))
+	return sendUniversalReport(stream.hid, stream.touchID, buildTouchscreenReport(0x02, stream.lastX, stream.lastY))
 }
 
 func (backend *Backend) sendIndigoDigitizerEvent(service *CoreDeviceService, x, y uint16, eventType, edge uint64) error {
@@ -1144,7 +1153,20 @@ func (backend *Backend) readBuiltInDisplays(deadline time.Time) ([]map[string]an
 	if err != nil {
 		return nil, err
 	}
-	return builtInDisplays(response)
+	panels, err := builtInDisplays(response)
+	if err == nil {
+		if len(panels) == 1 && panels[0]["primary"] != true {
+			return nil, errors.New("missing primary display")
+		}
+		backend.mu.Lock()
+		if backend.builtInCount != 0 && backend.builtInCount != len(panels) {
+			backend.mu.Unlock()
+			return nil, errors.New("built-in display topology changed")
+		}
+		backend.builtInCount = len(panels)
+		backend.mu.Unlock()
+	}
+	return panels, err
 }
 
 func (backend *Backend) displayGeometry(deadline time.Time) (map[string]any, error) {
@@ -1455,10 +1477,14 @@ func (backend *Backend) touch(payload map[string]any, deadline time.Time) (map[s
 	if err != nil {
 		return nil, &ProductError{Code: "developerServicesUnavailable", Stage: "touch"}
 	}
+	target, err := backend.touchTarget(service, payload, deadline)
+	if err != nil {
+		return nil, &ProductError{Code: "capabilityUnavailable", Stage: "touch"}
+	}
 	active := false
 	lastX, lastY := uint16(32768), uint16(32768)
 	err = runTimedTouchFrames(frames, deadline, time.Now, waitForTouchFrame, func(frame timedTouchFrame) error {
-		if err := sendUniversalReport(service, touchscreenServiceID, buildTouchscreenReport(frame.state, frame.x, frame.y)); err != nil {
+		if err := sendUniversalReport(service, target, buildTouchscreenReport(frame.state, frame.x, frame.y)); err != nil {
 			return err
 		}
 		lastX, lastY = frame.x, frame.y
@@ -1467,7 +1493,7 @@ func (backend *Backend) touch(payload map[string]any, deadline time.Time) (map[s
 	})
 	if err != nil {
 		if active {
-			_ = sendUniversalReport(service, touchscreenServiceID, buildTouchscreenReport(0x02, lastX, lastY))
+			_ = sendUniversalReport(service, target, buildTouchscreenReport(0x02, lastX, lastY))
 		}
 		return nil, &ProductError{Code: "outcomeUnknown", Committed: true, OutcomeUnknown: true, Stage: "touch"}
 	}

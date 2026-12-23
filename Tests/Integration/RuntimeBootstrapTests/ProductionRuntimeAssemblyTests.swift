@@ -4129,6 +4129,17 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
             logicalHeight: portrait.logicalHeight,
             orientation: portrait.orientation
         )
+        let line = ["durationMs": "200", "from": "0.2,0.5", "to": "0.2,0.8"]
+        for command in ["touch.tap", "touch.drag", "touch.swipe"] {
+            let payload = try XCTUnwrap(ProductionRuntimeOperationBackend.helperBackendPayload(
+                commandID: command,
+                arguments: command == "touch.tap" ? ["point": "0.2,0.5"] : line,
+                snapshot: cached
+            ))
+            XCTAssertEqual(payload["logicalWidth"], .string("1170"))
+            XCTAssertEqual(payload["logicalHeight"], .string("2532"))
+            XCTAssertEqual(payload["orientation"], .string("portrait"))
+        }
         var queryCount = 0
         var updateCount = 0
 

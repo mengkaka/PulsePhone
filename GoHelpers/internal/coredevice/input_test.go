@@ -732,7 +732,8 @@ func TestStreamsReuseGenerationInputServices(t *testing.T) {
 	keyboardServiceOpens := 0
 	keyboardReadinessWaits := 0
 	backend := &Backend{
-		tunnel: &CoreDeviceTunnelLease{},
+		builtInCount: 1,
+		tunnel:       &CoreDeviceTunnelLease{},
 		services: map[string]*CoreDeviceService{
 			coreDeviceServiceButton: button,
 			coreDeviceServiceHID:    hid,

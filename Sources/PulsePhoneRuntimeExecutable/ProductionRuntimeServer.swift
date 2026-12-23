@@ -2894,6 +2894,11 @@ public struct ProductionRuntimeOperationBackend: Sendable {
                     ])
                 }
                 return .succeeded(value: try object(members))
+            } catch ProductionCoreDeviceHelperExecutorError.helperRejected(
+                code: "capabilityUnavailable", phase: _
+            )
+                where commandID == "gui.pointer.interaction" {
+                return .failed(code: "capabilityUnavailable")
             } catch ProductionCoreDeviceHelperExecutorError.timedOut {
                 return .failed(code: "executionTimeout")
             } catch {
@@ -5650,6 +5655,9 @@ public struct ProductionRuntimeOperationBackend: Sendable {
             ).project(x: visual.0, y: visual.1, edge: "none")
             return [
                 "commandID": .string(commandID),
+                "logicalWidth": .string(String(geometry.logicalWidth)),
+                "logicalHeight": .string(String(geometry.logicalHeight)),
+                "orientation": .string(geometry.orientation.rawValue),
                 "frames": .array([
                     touchFrame(kind: "begin", x: projected.x, y: projected.y, elapsed: 0),
                     touchFrame(kind: "end", x: projected.x, y: projected.y, elapsed: 35),
@@ -5667,6 +5675,9 @@ public struct ProductionRuntimeOperationBackend: Sendable {
             )
             return [
                 "commandID": .string(commandID),
+                "logicalWidth": .string(String(geometry.logicalWidth)),
+                "logicalHeight": .string(String(geometry.logicalHeight)),
+                "orientation": .string(geometry.orientation.rawValue),
         "frames": .array(
           try gesture.frames.map {
                     let point = try projection.project(

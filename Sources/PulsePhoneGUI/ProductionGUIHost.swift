@@ -1972,20 +1972,20 @@ public final class ProductionGUIHostWindowController:
                     }
                     state.pointerStreamOpening = false
                     guard let stream else {
+                        let rejection = failure ?? ProductionPointerInteractionFailure(
+                            stage: .streamOpen, code: "outcomeUnknown"
+                        )
+                        if rejection.code == "capabilityUnavailable" {
+                            self.rejectStalePointerInput(rejection, session: session, in: state)
+                            return
+                        }
                         state.pointerInteractionQueue.removeFirst()
                         if state.pointerInteractionQueue.isEmpty,
                            state.pointerGestureInProgress
                         {
                             self.resetPointerInteractions(in: state)
                         }
-                        self.recordPointerFailure(
-                            failure ?? .init(
-                                stage: .streamOpen,
-                                code: "outcomeUnknown"
-                            ),
-                            in: state,
-                            reset: false
-                        )
+                        self.recordPointerFailure(rejection, in: state, reset: false)
                         self.drivePointerQueue(in: state)
                         return
                     }
@@ -1997,24 +1997,16 @@ public final class ProductionGUIHostWindowController:
                         in: state
                        )
                     {
-                        state.pointerInteractionQueue.removeFirst()
-                        if state.pointerInteractionQueue.isEmpty,
-                           state.pointerGestureInProgress
-                        {
-                            self.resetPointerInteractions(in: state)
-                        }
                         self.runtimeQueue.async {
                             _ = try? session.cancelStream(
                                 stream,
                                 reason: "geometryInvalidated"
                             )
                         }
-                        self.recordPointerFailure(
+                        self.rejectStalePointerInput(
                             .init(stage: .streamOpen, code: "capabilityUnavailable"),
-                            in: state,
-                            reset: false
+                            session: session, in: state
                         )
-                        self.drivePointerQueue(in: state)
                         return
                     }
                     state.pointerStream = stream
@@ -2027,6 +2019,25 @@ public final class ProductionGUIHostWindowController:
                 }
             }
         }
+    }
+
+    // A 180° turn can leave the video dimensions unchanged. A rejected
+    // admission is a new signal to refresh, not permission to replay input.
+    @MainActor
+    private func rejectStalePointerInput(
+        _ failure: ProductionPointerInteractionFailure,
+        session: any ProductionGUIHostRuntimeSession,
+        in state: ProductionGUIHostWindowState
+    ) {
+        recordPointerFailure(failure, in: state, reset: true)
+        state.observationOverlay = InputObservationOverlay()
+        guard state.runtimeSession === session,
+              let activationID = state.captureReadyActivationID,
+              let epoch = state.captureReadyConnectionEpoch,
+              session.currentAttachment?.connectionEpoch == epoch,
+              state.boundVideoToken != nil
+        else { return }
+        beginCaptureReadyTransition(activationID: activationID, session: session, state: state)
     }
 
     @MainActor

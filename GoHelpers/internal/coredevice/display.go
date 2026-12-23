@@ -74,9 +74,21 @@ func (backend *Backend) currentCaptureDisplay(deadline time.Time) (captureDispla
 	if err != nil {
 		return target, err
 	}
+	id, err := uniquePanelID(panels, d)
+	if err != nil {
+		return target, err
+	}
+	geo, err := projectDisplay(d)
+	if err != nil {
+		return target, err
+	}
+	return captureDisplay{id: id, orientation: stringValue(geo["orientation"])}, nil
+}
+
+func uniquePanelID(panels []map[string]any, d map[string]any) (string, error) {
 	id, _ := d["uniqueId"].(string)
 	if strings.TrimSpace(id) == "" {
-		return target, errors.New("missing display identity")
+		return "", errors.New("missing display identity")
 	}
 	matches := 0
 	for _, p := range panels {
@@ -85,11 +97,7 @@ func (backend *Backend) currentCaptureDisplay(deadline time.Time) (captureDispla
 		}
 	}
 	if matches != 1 {
-		return target, errors.New("ambiguous display identity")
+		return "", errors.New("ambiguous display identity")
 	}
-	geo, err := projectDisplay(d)
-	if err != nil {
-		return target, err
-	}
-	return captureDisplay{id: id, orientation: stringValue(geo["orientation"])}, nil
+	return id, nil
 }
