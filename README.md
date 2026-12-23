@@ -17,6 +17,10 @@ iPads can be connected, listed by `PulsePhone devices`, and targeted explicitly 
 - GUI toolbar/window rows: 14
 - Owner-bound GUI interactions: 2
 
+## Swift SDK
+
+External Swift projects can explicitly bind a supported PulsePhone.app and execute typed device operations through PulsePhoneSDK; see `docs/sdk/README.md` and `Examples/PulsePhoneSDKDemo`. CLI and GUI device execution use the same SDK facade.
+
 ## Install
 
 Install the latest signed, notarized macOS arm64 release:

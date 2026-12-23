@@ -29,7 +29,7 @@
 
 - `PulsePhoneDevice.elementSnapshot(format:)` 是元素能力的公共入口；`json` 只返回结构化树，`png` 同时返回 annotation PNG。调用方可通过 `onProgress` 接收 preparation phase/fraction/group 的安全投影。
 - `PulsePhoneDevice.prepare(onProgress:)` 复用现有 Runtime preparation contract，不启动第二套准备服务。
-- `PulsePhoneSession` 是当前 Live 的最小公共生命周期投影：显式 `attach`、强类型操作、`close`；设备目标和 Runtime generation 仍由内部 session 所有权裁决。GUI/CLI 适配层不得从外部 SDK 使用 Wire 或 helper。
+- `PulsePhoneSession` 是当前 Live 的最小公共生命周期投影：显式 `attach`、attachment-scoped state、强类型操作、连续 pointer/keyboard input、`close`；设备目标和 Runtime generation 仍由内部 session 所有权裁决。GUI/CLI 适配层不得从外部 SDK 使用 Wire 或 helper。
 
 ## 5. CLI、GUI 与外部消费者
 
@@ -50,3 +50,10 @@ SDK 运行时复用已安装 app bundle；开发包路径定位与 packaged app 
 
 - 外部 Swift、同步 CLI 和 GUI 共享 `PulsePhoneDevice`、`PulsePhoneSession` 的操作实现。产品包内允许为保持 CLI 兼容读取完整终态、传入关联 ID、已有进度与信号回调，或传入 GUI 专属捕获和交互参数；不允许选择 Wire operation、activation、超时或提交任意请求体。命令白名单、schema、目标、请求构造和生命周期在 SDK 内决定。GUIHost 窗口启动 IPC 不等于设备 IPC。
 - 既有展示、文件写入、状态 DTO、命令目录与参数错误投影允许保留静态依赖；测试专用 transport 仅可注入假响应。结构检查需从产品入口沿包依赖检查绕行，行为测试应覆盖生产 dispatcher → SDK → 注入边界，不以单测模型或 bridge 的存在作为迁移证据。
+
+
+## 7. 当前迁移实现约束
+
+- CLI/GUI 可保留参数、文本、AppKit、视频、原子文件和静态目录依赖，但所有设备发现、status、prepare、单次 action、截图、元素、stop、诊断/trace 和 Live stream 均必须从 `PulsePhoneSDK` facade 进入。
+- `PulsePhoneSDK` 内部在显式 bundle 绑定时校验主程序、Runtime、direct/core helpers、代码签名、contract catalog 和文件身份；每次连接在握手前校验 selected bundle 的文件身份，并在握手后通过 `LOCAL_PEERPID`/`proc_pidpath` 证明 Runtime peer 是同 bundle helper。
+- GUI 的高频输入仍是包内适配：公共 session 只投影 attachment/geometry/ownership，生产 GUI 才能写本地 screenshot audit；外部消费者不能构造任意 operation/body。
