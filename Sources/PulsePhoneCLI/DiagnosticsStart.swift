@@ -1,4 +1,4 @@
-import PulsePhoneClientCore
+import struct PulsePhoneClientCore.DiagnosticStartResult
 import PulsePhoneSharedDefinitions
 
 public struct DiagnosticsStartCommandResult: Codable, Equatable, Sendable {

@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
-import PulsePhoneClientCore
-@_spi(PulsePhoneProduct) import PulsePhoneSDK
+import enum PulsePhoneClientCore.RuntimeClientError
+import PulsePhoneSDK
 import PulsePhoneMedia
 import PulsePhoneSharedDefinitions
 
@@ -124,20 +124,8 @@ struct ProductionGUIScreenshotDeviceBackend: GUIScreenshotDeviceBackend {
         childActionID: CanonicalUUID,
         canonicalUDID: CanonicalUDID
     ) throws -> GUIScreenshotPNGArtifact {
-        let response = try PulsePhoneSDKProductBridge.requestScreenshot(
-            role: .gui,
-            target: canonicalUDID,
-            body: try object([
-                ("actionID", .string(childActionID.canonicalString)),
-                ("canonicalUDID", .string(canonicalUDID.rawValue)),
-                ("commandID", .string(ScreenshotAction.commandID)),
-                ("normalizedArguments", .object(try object([]))),
-                ("parentActionID", .string(rootActionID.canonicalString)),
-            ]),
-            activation: .ensureRunning,
-            requestID: CanonicalUUID(value: UUID()),
-            timeoutSeconds: RuntimeClient.requestTimeoutSeconds,
-            onPreparationProgress: { _ in }
+        let response = try PulsePhone.bundledGUI().boundDevice(canonicalUDID).screenshot(
+            .window(parent: rootActionID), requestID: CanonicalUUID(value: UUID()), actionID: childActionID
         )
         guard response.result["outcome"]?.stringValue == "succeeded" else {
             throw ProductionGUIScreenshotDeviceError.terminal(
@@ -149,13 +137,5 @@ struct ProductionGUIScreenshotDeviceBackend: GUIScreenshotDeviceBackend {
             throw RuntimeClientError.invalidResponse
         }
         return try GUIScreenshotPNGArtifact(bytes: artifact.bytes)
-    }
-
-    private func object(
-        _ members: [(String, RepositoryJSONValue)]
-    ) throws -> RepositoryJSONObject {
-        try RepositoryJSONObject(members: members.map {
-            RepositoryJSONMember(key: $0.0, value: $0.1)
-        })
     }
 }

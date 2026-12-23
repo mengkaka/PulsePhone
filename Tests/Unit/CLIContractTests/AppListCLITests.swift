@@ -7,7 +7,7 @@ import XCTest
 
 final class AppListCLITests: XCTestCase {
     func testHumanOutputUsesStableColumnsFallbacksAndEscapes() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -28,7 +28,7 @@ final class AppListCLITests: XCTestCase {
     }
 
     func testJSONOutputOmitsMissingOptionalFields() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -60,7 +60,7 @@ final class AppListCLITests: XCTestCase {
     }
 
     func testMalformedRuntimeSuccessFailsClosed() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,

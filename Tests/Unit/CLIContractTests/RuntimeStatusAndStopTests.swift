@@ -1,3 +1,4 @@
+import PulsePhoneSDK
 import Foundation
 import PulsePhoneCLI
 import PulsePhoneClientCore

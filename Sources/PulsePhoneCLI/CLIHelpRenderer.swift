@@ -1,5 +1,5 @@
 import Foundation
-import PulsePhoneCommandPlanner
+import enum PulsePhoneCommandPlanner.TextKeyboardContract
 
 public enum CLIHelpRequest: Equatable, Sendable {
     case commandPath(String)

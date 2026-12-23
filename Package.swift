@@ -30,9 +30,9 @@ let package = Package(
                 "PulsePhoneSDK",
                 "PulsePhoneCLI",
                 "PulsePhoneGUI",
-                "PulsePhoneClientCore",
-                "PulsePhoneMedia",
-            ] + sharedTargets
+                "PulsePhoneHostPaths",
+                "PulsePhoneSharedDefinitions",
+            ]
         ),
         .target(
             name: "PulsePhoneCLI",
@@ -40,10 +40,16 @@ let package = Package(
                 "PulsePhoneSDK",
                 "PulsePhoneClientCore",
                 "PulsePhoneDeveloperImageAssets",
+                "PulsePhoneWire",
                 "PulsePhoneElement",
                 "PulsePhoneLogging",
-                "PulsePhoneRuntimeKernel",
-            ] + sharedTargets
+                "PulsePhoneSharedDefinitions",
+                "PulsePhoneCommandCatalog",
+                "PulsePhoneCommandPlanner",
+                "PulsePhoneHostPaths",
+                "PulsePhoneDeveloperSupportDefinitions",
+                "PulsePhoneAvailability",
+            ]
         ),
         .target(
             name: "PulsePhoneGUI",
@@ -65,6 +71,8 @@ let package = Package(
         .target(
             name: "PulsePhoneSDK",
             dependencies: [
+                "PulsePhoneRuntimeKernel",
+                "PulsePhoneRuntimeState",
                 "PulsePhoneClientCore",
                 "PulsePhoneCommandPlanner",
                 "PulsePhoneHostPaths",
@@ -235,6 +243,10 @@ let package = Package(
         .testTarget(
             name: "PulsePhoneCLIContractTests",
             dependencies: [
+                "PulsePhoneWire",
+                "PulsePhoneDeveloperImageAssets",
+                "PulsePhoneLogging",
+                "PulsePhoneSDK",
                 "PulsePhoneCLI",
                 "PulsePhoneClientCore",
                 "PulsePhoneHostPaths",
@@ -351,6 +363,7 @@ let package = Package(
         .testTarget(
             name: "PulsePhoneRuntimeBootstrapTests",
             dependencies: [
+                "PulsePhoneSDK",
                 "PulsePhoneCLI",
                 "PulsePhoneClientCore",
                 "PulsePhoneDeveloperImageAssets",
@@ -405,6 +418,7 @@ let package = Package(
         .testTarget(
             name: "PulsePhoneGUIHostTests",
             dependencies: [
+                "PulsePhoneSDK",
                 "PulsePhoneGUI",
                 "PulsePhoneHostPaths",
                 "PulsePhoneMedia",

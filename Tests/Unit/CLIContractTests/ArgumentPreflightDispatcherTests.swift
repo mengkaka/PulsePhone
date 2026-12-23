@@ -1,3 +1,4 @@
+import PulsePhoneSDK
 import Foundation
 import PulsePhoneCLI
 @testable import PulsePhoneClientCore
@@ -10,7 +11,7 @@ import XCTest
 final class ArgumentPreflightDispatcherTests: XCTestCase {
     func testLaunchRepeatableEnvironmentReachesRuntimeWithoutEchoingValues() throws {
         let recorder = RuntimeRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -33,7 +34,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testInvalidLaunchEnvironmentFailsBeforeQueriesAndRuntime() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { XCTFail("invalid environment must fail before device discovery"); return LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -57,7 +58,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testFactsProbeTimeoutUsesRetryablePublicError() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeProductVersion: Self.productVersion,
             makeQueries: { throw LocalDeviceFactsProbeError.workTimeout },
@@ -90,7 +91,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testExistingProductionVariantsReachOwnedProductionRoute() throws {
         let recorder = RuntimeRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeProductVersion: Self.productVersion,
             selfInstall: {
@@ -206,7 +207,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         let fixture = try DeveloperImageDiagnosticsFixture()
         defer { fixture.remove() }
         let runtime = RuntimeActivationRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeProductVersion: Self.productVersion,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
@@ -267,7 +268,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testVersionHumanAndJSONUseInjectedBundleMetadataWithoutSideEffects() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeProductVersion: Self.productVersion,
             makeQueries: {
@@ -306,7 +307,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testDuplicateUnknownAndMissingOptionsFailBeforeRuntime() throws {
         let recorder = RuntimeRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -342,7 +343,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testTrailingZeroCoordinatesAreAcceptedAndCanonicalized() throws {
         let recorder = RuntimeRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -362,7 +363,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testInvalidCoordinateReturnsTypedReasonAndSuggestion() throws {
         let recorder = RuntimeRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -390,7 +391,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testUnsupportedOSVersionPreservesTypedDetailsAndExitThree() throws {
         let reason = "tap requires iOS 17 or later; target device is running iOS 16.0."
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -430,7 +431,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testPublicRotateDirectionRemainsRelativeThroughSubmission() throws {
         let recorder = RuntimeRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -448,7 +449,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testTextKeyboardOptionsNormalizeThroughProductionSubmission() throws {
         let recorder = RuntimeRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -486,7 +487,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
             (["text", "input-source", "next"], "text.inputSource.next", "inputSourceCycleDispatched", "Input-source cycle dispatched"),
         ]
         for fixture in cases {
-            let process = PulsePhoneCLIProcess(
+            let process = fixtureCLI(
                 makeStaticSurface: Self.staticSurface,
                 makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
                 makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -512,7 +513,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testInstallPlatformFailureExplainsDeviceBuildRequirement() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -534,7 +535,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testRuntimeFixedDecimalResultIsEmittedAsPlainJSONNumber() throws {
         let decimal = try RepositoryJSONDecimal("0.000000001")
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -559,7 +560,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testRotateHumanSuccessNamesConfirmedCurrentDirection() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -590,7 +591,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testRotateHumanSuccessNamesUnchangedCurrentDirection() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -639,7 +640,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
             0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
         ]
         let recorder = ScreenshotRequestRecorder(bytes: png)
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -691,7 +692,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         )
         defer { try? FileManager.default.removeItem(at: root) }
         let outputPath = root.appendingPathComponent("capture.png").path
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -742,7 +743,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let outputPath = root.appendingPathComponent("elements.png").path
         let recorder = ElementSnapshotRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -790,7 +791,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         throws
     {
         let recorder = ElementSnapshotRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -827,7 +828,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         throws
     {
         let recorder = ElementSnapshotRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -898,7 +899,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         let existing = root.appendingPathComponent("existing.png")
         try Data([1, 2, 3]).write(to: existing)
         let recorder = ElementSnapshotRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -946,7 +947,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testElementSnapshotDegradedSuccessAndWholeFailureExitSemantics() throws {
         let degradedRecorder = ElementSnapshotRequestRecorder(degraded: true)
-        let degradedProcess = PulsePhoneCLIProcess(
+        let degradedProcess = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -962,7 +963,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
             true
         )
 
-        let failedProcess = PulsePhoneCLIProcess(
+        let failedProcess = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -982,7 +983,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testElementSnapshotInterruptionProjectsStableCodeAndExit() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -1004,7 +1005,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     func testConnectedOnlyAndDisconnectedExplicitTargetsStayDisjoint() throws {
         let recorder = RuntimeRequestRecorder()
         let liveRecorder = LiveOpenRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -1064,7 +1065,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testLiveSelectSourceReachesGUIOnlyForLive() throws {
         let recorder = LiveOpenRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -1107,7 +1108,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testLiveDoesNotCreateGUIWhilePreparationIsRequired() throws {
         let recorder = LiveOpenRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -1151,7 +1152,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     func testStopRetriesTransientDeviceNotFoundBeforeRunningLifecycle() throws {
         let queries = SequencedStopQueryFactory(snapshot: try Self.snapshot())
         let stops = RuntimeStopInvocationRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: queries.make,
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -1173,7 +1174,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testLocalLogMaintenanceRoutesAndErrorsUseInjectedBackend() throws {
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -1199,7 +1200,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
                 errno: EIO
             ), "localWriteFailed", 6),
         ] {
-            let failing = PulsePhoneCLIProcess(
+            let failing = fixtureCLI(
                 makeStaticSurface: Self.staticSurface,
                 makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
                 makeActionLogMaintenance: { throw error }
@@ -1216,7 +1217,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
 
     func testDeviceLogClearFallsBackLocallyOnlyWhenRuntimeSocketIsAbsent() throws {
         let recorder = RuntimeRequestRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
             makeActionLogMaintenance: Self.missingActionLogMaintenance,
@@ -1241,7 +1242,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
             ("failed", "runtimeFailed", 6),
             ("outcomeUnknown", "outcomeUnknown", 7),
         ] {
-            let process = PulsePhoneCLIProcess(
+            let process = fixtureCLI(
                 makeStaticSurface: Self.staticSurface,
                 makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
                 makeActionLogMaintenance: Self.missingActionLogMaintenance,

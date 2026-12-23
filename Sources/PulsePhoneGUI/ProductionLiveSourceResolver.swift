@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import CoreImage
 import Foundation
-import PulsePhoneClientCore
+import enum PulsePhoneClientCore.CameraSettingsAction
 import PulsePhoneHostPaths
 import PulsePhoneMedia
 import PulsePhoneSharedDefinitions

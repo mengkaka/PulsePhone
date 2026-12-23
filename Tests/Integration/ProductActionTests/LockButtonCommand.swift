@@ -1,3 +1,4 @@
+import PulsePhoneCLI
 import PulsePhoneClientCore
 import PulsePhoneSharedDefinitions
 

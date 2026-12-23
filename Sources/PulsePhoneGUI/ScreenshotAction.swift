@@ -1,4 +1,6 @@
-import PulsePhoneClientCore
+import enum PulsePhoneClientCore.AtomicOutputFile
+import protocol PulsePhoneClientCore.AtomicOutputFileSystem
+import struct PulsePhoneClientCore.ScreenshotReceivedArtifact
 import PulsePhoneSharedDefinitions
 
 public enum GUIScreenshotSource: String, Equatable, Sendable {

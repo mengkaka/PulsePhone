@@ -1,8 +1,9 @@
+import PulsePhoneCLI
 import PulsePhoneClientCore
 import PulsePhoneCommandPlanner
 import PulsePhoneSharedDefinitions
 
-public struct AppLaunchCommand: Sendable {
+public struct UninstallCommand: Sendable {
     private let submitter: CommandSubmitter
 
     public init(submitter: CommandSubmitter) {
@@ -11,19 +12,14 @@ public struct AppLaunchCommand: Sendable {
 
     public func run(
         bundleID: String,
-        environment: [String: String] = [:],
         requestID: CanonicalUUID,
         actionID: CanonicalUUID,
         canonicalUDID: CanonicalUDID,
         outputMode: CLIOutputMode
     ) throws -> CLITerminalOutput {
-        var raw = ["bundleID": bundleID]
-        if !environment.isEmpty {
-            raw["environment"] = try LaunchEnvironment.encode(environment)
-        }
         let arguments = try ArgumentNormalizer.normalize(
-            schemaID: "appLaunch.v1",
-            raw: raw
+            schemaID: "bundleID.v1",
+            raw: ["bundleID": bundleID]
         )
         guard case .string(let canonicalBundleID)? = arguments.values["bundleID"] else {
             throw ArgumentNormalizationError.invalid("bundleID")
@@ -32,37 +28,27 @@ public struct AppLaunchCommand: Sendable {
             requestID: requestID,
             actionID: actionID,
             canonicalUDID: canonicalUDID,
-            commandID: "app.launch",
-            rawArguments: raw
+            commandID: "app.uninstall",
+            rawArguments: ["bundleID": canonicalBundleID]
         )
         let receipt = try submitter.submit(intent)
         let adapter = CLIOutputAdapter(mode: outputMode)
         if receipt.terminal.outcome == .succeeded {
             return try adapter.success(
-                commandID: "app.launch",
+                commandID: "app.uninstall",
                 target: .device(canonicalUDID),
-                result: AppLaunchCommandResult(
+                result: AppOperationCommandResult(
                     bundleID: canonicalBundleID,
-                    disposition: "launchRequested"
+                    disposition: "uninstalled"
                 ),
-                human: "Launch requested for \(canonicalBundleID)"
+                human: "Uninstalled \(canonicalBundleID)"
             )
         }
         return try appOperationFailure(
             receipt: receipt,
             adapter: adapter,
-            commandID: "app.launch",
+            commandID: "app.uninstall",
             canonicalUDID: canonicalUDID
         )
-    }
-}
-
-public struct AppLaunchCommandResult: Codable, Equatable, Sendable {
-    public let bundleID: String
-    public let disposition: String
-
-    public init(bundleID: String, disposition: String) {
-        self.bundleID = bundleID
-        self.disposition = disposition
     }
 }

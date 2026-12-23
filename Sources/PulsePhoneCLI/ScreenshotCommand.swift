@@ -1,6 +1,9 @@
 import Foundation
-import PulsePhoneClientCore
-import PulsePhoneCommandPlanner
+import enum PulsePhoneClientCore.AtomicOutputFile
+import protocol PulsePhoneClientCore.AtomicOutputFileSystem
+import struct PulsePhoneClientCore.AtomicOutputStageCosts
+import struct PulsePhoneClientCore.ScreenshotReceivedArtifact
+import enum PulsePhoneCommandPlanner.ArgumentNormalizer
 import PulsePhoneSharedDefinitions
 
 public enum ScreenshotCommandError: Error, Equatable, Sendable {

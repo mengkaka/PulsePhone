@@ -1,8 +1,9 @@
+import PulsePhoneCLI
 import PulsePhoneClientCore
 import PulsePhoneCommandPlanner
 import PulsePhoneSharedDefinitions
 
-public struct TapCommand: Sendable {
+public struct RotateCommand: Sendable {
     private let submitter: CommandSubmitter
 
     public init(submitter: CommandSubmitter) {
@@ -10,35 +11,34 @@ public struct TapCommand: Sendable {
     }
 
     public func run(
-        point: String,
+        direction: String,
         requestID: CanonicalUUID,
         actionID: CanonicalUUID,
         canonicalUDID: CanonicalUDID,
         outputMode: CLIOutputMode
     ) throws -> CLITerminalOutput {
         let arguments = try ArgumentNormalizer.normalize(
-            schemaID: "normalizedPoint.v1",
-            raw: ["point": point]
+            schemaID: "rotateDirection.v2",
+            raw: ["direction": direction]
         )
-        guard case .point(let normalized)? = arguments.values["point"] else {
-            throw ArgumentNormalizationError.invalid("point")
+        guard case .string(let canonicalDirection)? = arguments.values["direction"] else {
+            throw ArgumentNormalizationError.invalid("direction")
         }
-        let canonicalPoint = "\(normalized.x),\(normalized.y)"
         let intent = try CommandSubmissionIntent(
             requestID: requestID,
             actionID: actionID,
             canonicalUDID: canonicalUDID,
-            commandID: "touch.tap",
-            rawArguments: ["point": canonicalPoint]
+            commandID: "device.rotate",
+            rawArguments: ["direction": canonicalDirection]
         )
         let receipt = try submitter.submit(intent)
         let adapter = CLIOutputAdapter(mode: outputMode)
         if receipt.terminal.outcome == .succeeded {
             return try adapter.success(
-                commandID: "touch.tap",
+                commandID: "device.rotate",
                 target: .device(canonicalUDID),
-                result: TapCommandResult(),
-                human: "Tapped at \(canonicalPoint)"
+                result: RotateCommandResult(),
+                human: "Completed one \(canonicalDirection) quarter-turn"
             )
         }
         let family: ErrorFamily = receipt.terminal.outcome == .outcomeUnknown
@@ -46,7 +46,7 @@ public struct TapCommand: Sendable {
             : .knownCommandFailure
         return try adapter.failure(
             family: family,
-            commandID: "touch.tap",
+            commandID: "device.rotate",
             target: .device(canonicalUDID),
             error: CLIErrorPayload(
                 code: receipt.terminal.errorCode ?? "internalFailure"
@@ -58,7 +58,7 @@ public struct TapCommand: Sendable {
     }
 }
 
-public struct TapCommandResult: Codable, Equatable, Sendable {
+public struct RotateCommandResult: Codable, Equatable, Sendable {
     public let disposition: String
 
     public init(disposition: String = "acknowledged") {

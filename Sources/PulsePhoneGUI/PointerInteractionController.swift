@@ -1,5 +1,6 @@
 import Foundation
-import PulsePhoneCommandPlanner
+import enum PulsePhoneCommandPlanner.ArgumentNormalizer
+import struct PulsePhoneCommandPlanner.NormalizedPointV1
 import PulsePhoneSharedDefinitions
 
 public struct PointerViewPoint: Equatable, Sendable {

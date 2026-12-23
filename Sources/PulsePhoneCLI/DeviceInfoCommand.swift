@@ -1,10 +1,11 @@
-import PulsePhoneClientCore
+import PulsePhoneSDK
+import struct PulsePhoneClientCore.DeviceInfoResult
 import PulsePhoneSharedDefinitions
 
 public struct DeviceInfoCommand: Sendable {
-    private let queries: LocalDeviceQueries
+    private let queries: PulsePhoneDiscovery
 
-    public init(queries: LocalDeviceQueries) {
+    package init(queries: PulsePhoneDiscovery) {
         self.queries = queries
     }
 
@@ -13,6 +14,10 @@ public struct DeviceInfoCommand: Sendable {
         outputMode: LocalDeviceCommandOutputMode
     ) throws -> String {
         let result = try queries.deviceInfo(canonicalUDID: canonicalUDID)
+        return try Self.render(result, outputMode: outputMode)
+    }
+
+    static func render(_ result: DeviceInfoResult, outputMode: LocalDeviceCommandOutputMode) throws -> String {
         switch outputMode {
         case .json:
             return try LocalDeviceCommandRendering.json(result)

@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import PulsePhoneHostPaths
 import PulsePhoneSharedDefinitions
-import PulsePhoneWire
+import enum PulsePhoneWire.GUIHostWireMessageType
 
 enum GUIHostTransportError: Error {
     case invalidFrame

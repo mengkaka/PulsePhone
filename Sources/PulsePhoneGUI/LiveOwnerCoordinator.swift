@@ -1,4 +1,8 @@
-import PulsePhoneClientCore
+import struct PulsePhoneClientCore.LiveAttachment
+import struct PulsePhoneClientCore.LiveCloseDeadline
+import enum PulsePhoneClientCore.LiveCloseStage
+import struct PulsePhoneClientCore.LiveDetachRequest
+import struct PulsePhoneClientCore.LiveDetachResult
 import PulsePhoneSharedDefinitions
 
 public struct LiveOwnerLease: Equatable, Sendable {

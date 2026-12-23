@@ -1,47 +1,24 @@
+import PulsePhoneCLI
 import PulsePhoneClientCore
-import PulsePhoneCommandPlanner
 import PulsePhoneSharedDefinitions
 
-struct LinearGestureCommandRunner: Sendable {
+struct SystemButtonCommandRunner: Sendable {
     let submitter: CommandSubmitter
 
     func run(
         commandID: String,
-        verb: String,
-        from: String,
-        to: String,
-        durationMilliseconds: String,
+        human: String,
         requestID: CanonicalUUID,
         actionID: CanonicalUUID,
         canonicalUDID: CanonicalUDID,
         outputMode: CLIOutputMode
     ) throws -> CLITerminalOutput {
-        let arguments = try ArgumentNormalizer.normalize(
-            schemaID: "linearGesture.v1",
-            raw: [
-                "durationMs": durationMilliseconds,
-                "from": from,
-                "to": to,
-            ]
-        )
-        guard case .uint64(let duration)? = arguments.values["durationMs"],
-              case .point(let normalizedFrom)? = arguments.values["from"],
-              case .point(let normalizedTo)? = arguments.values["to"]
-        else {
-            throw ArgumentNormalizationError.invalid("linearGesture")
-        }
-        let canonicalFrom = "\(normalizedFrom.x),\(normalizedFrom.y)"
-        let canonicalTo = "\(normalizedTo.x),\(normalizedTo.y)"
         let intent = try CommandSubmissionIntent(
             requestID: requestID,
             actionID: actionID,
             canonicalUDID: canonicalUDID,
             commandID: commandID,
-            rawArguments: [
-                "durationMs": String(duration),
-                "from": canonicalFrom,
-                "to": canonicalTo,
-            ]
+            rawArguments: [:]
         )
         let receipt = try submitter.submit(intent)
         let adapter = CLIOutputAdapter(mode: outputMode)
@@ -49,8 +26,8 @@ struct LinearGestureCommandRunner: Sendable {
             return try adapter.success(
                 commandID: commandID,
                 target: .device(canonicalUDID),
-                result: LinearGestureCommandResult(),
-                human: "\(verb) from \(canonicalFrom) to \(canonicalTo) in \(duration) ms"
+                result: SystemButtonCommandResult(),
+                human: human
             )
         }
         let family: ErrorFamily = receipt.terminal.outcome == .outcomeUnknown
@@ -70,28 +47,22 @@ struct LinearGestureCommandRunner: Sendable {
     }
 }
 
-public struct DragCommand: Sendable {
-    private let runner: LinearGestureCommandRunner
+public struct AppSwitcherCommand: Sendable {
+    private let runner: SystemButtonCommandRunner
 
     public init(submitter: CommandSubmitter) {
-        self.runner = LinearGestureCommandRunner(submitter: submitter)
+        self.runner = SystemButtonCommandRunner(submitter: submitter)
     }
 
     public func run(
-        from: String,
-        to: String,
-        durationMilliseconds: String,
         requestID: CanonicalUUID,
         actionID: CanonicalUUID,
         canonicalUDID: CanonicalUDID,
         outputMode: CLIOutputMode
     ) throws -> CLITerminalOutput {
         try runner.run(
-            commandID: "touch.drag",
-            verb: "Dragged",
-            from: from,
-            to: to,
-            durationMilliseconds: durationMilliseconds,
+            commandID: "button.appSwitcher",
+            human: "App Switcher opened",
             requestID: requestID,
             actionID: actionID,
             canonicalUDID: canonicalUDID,
@@ -100,7 +71,7 @@ public struct DragCommand: Sendable {
     }
 }
 
-public struct LinearGestureCommandResult: Codable, Equatable, Sendable {
+public struct SystemButtonCommandResult: Codable, Equatable, Sendable {
     public let disposition: String
 
     public init(disposition: String = "acknowledged") {

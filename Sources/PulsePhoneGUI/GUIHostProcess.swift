@@ -1,6 +1,6 @@
 import Foundation
 import PulsePhoneHostPaths
-@_spi(PulsePhoneProduct) import PulsePhoneSDK
+import PulsePhoneSDK
 import PulsePhoneSharedDefinitions
 
 public struct GUIHostWireRange: Codable, Equatable, Sendable {
@@ -368,7 +368,7 @@ public enum GUIHostProcessEntrypoint {
             return ProductionVideoSourceHandoffEntrypoint.run(arguments: arguments)
         }
         guard arguments == [roleArgument] else { return 64 }
-        guard let appPath = try? PulsePhoneSDKProductBridge.currentAppPath() else {
+        guard let appPath = try? PulsePhone.currentAppPath() else {
             return 0
         }
         guard Thread.isMainThread else { return 70 }

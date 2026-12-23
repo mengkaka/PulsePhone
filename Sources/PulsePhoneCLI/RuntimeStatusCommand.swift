@@ -1,4 +1,7 @@
-import PulsePhoneClientCore
+import enum PulsePhoneClientCore.RuntimeStatusAggregator
+import struct PulsePhoneClientCore.RuntimeStatusCompatibilityIdentity
+import struct PulsePhoneClientCore.RuntimeStatusProbe
+import struct PulsePhoneClientCore.RuntimeStatusTargetProjection
 import PulsePhoneSharedDefinitions
 
 public protocol RuntimeStatusProviding: Sendable {

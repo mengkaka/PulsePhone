@@ -1,9 +1,17 @@
+import PulsePhoneSDK
 import AppKit
 import Foundation
-import PulsePhoneClientCore
+import struct PulsePhoneClientCore.LiveAttachment
+import struct PulsePhoneClientCore.LiveDetachResult
+import struct PulsePhoneClientCore.ProductionRuntimeCaptureReadyTransition
+import struct PulsePhoneClientCore.ProductionRuntimeLiveStream
+import enum PulsePhoneClientCore.RuntimeClientError
 import PulsePhoneCommandCatalog
 import PulsePhoneMedia
-import PulsePhoneRuntimeState
+import struct PulsePhoneRuntimeState.ObservationStreamReset
+import struct PulsePhoneRuntimeState.RuntimeObservation
+import enum PulsePhoneRuntimeState.RuntimePointerFrameKind
+import struct PulsePhoneRuntimeState.RuntimePointerProjection
 import PulsePhoneSharedDefinitions
 
 protocol ProductionGUIHostRuntimeSession: AnyObject, Sendable {
@@ -30,22 +38,19 @@ protocol ProductionGUIHostRuntimeSession: AnyObject, Sendable {
         captureActivationID: CanonicalUUID
     ) throws -> ProductionRuntimeCaptureReadyTransition
     func submit(
-        commandID: String,
-        rawArguments: [String: String],
+        _ action: LiveAction,
         actionID: CanonicalUUID
     ) throws -> RepositoryJSONObject
     func recordLocalAction(_ body: RepositoryJSONObject) throws
     func openStream(
-        commandID: String,
-        rawArguments: [String: String],
+        _ input: LiveInput,
         actionID: CanonicalUUID,
         interactionID: CanonicalUUID
     ) throws -> ProductionRuntimeLiveStream
     func sendFrame(
         stream: ProductionRuntimeLiveStream,
         sequence: UInt64,
-        frameKind: String,
-        payload: RepositoryJSONObject,
+        frame: LiveFrame,
         clientSubmittedMonotonicNanoseconds: UInt64?
     ) throws
     func closeStream(
@@ -61,7 +66,7 @@ protocol ProductionGUIHostRuntimeSession: AnyObject, Sendable {
     func close() throws
 }
 
-extension ProductionRuntimeLiveSession: ProductionGUIHostRuntimeSession {}
+extension PulsePhoneSession: ProductionGUIHostRuntimeSession {}
 
 extension ProductionGUIHostRuntimeSession {
     func setRuntimeEventHandler(
@@ -1244,38 +1249,9 @@ enum ProductionGUIHostToolbarProjection {
 }
 
 enum ProductionGUIHostFramePayload {
-    static func pointer(
-        _ frame: PointerInteractionFrame
-    ) throws -> RepositoryJSONObject {
-        try object([
-            ("edge", .string(frame.edge.rawValue)),
-            ("expectedConnectionEpoch", .number(.uint64(
-                frame.expectedGeometry.expectedConnectionEpoch
-            ))),
-            ("expectedGeometryRevision", .number(.uint64(
-                frame.expectedGeometry.expectedGeometryRevision
-            ))),
-            ("x", .string(frame.point.x)),
-            ("y", .string(frame.point.y)),
-        ])
-    }
-
-    static func keyboard(
-        _ frame: KeyboardCaptureFrame
-    ) throws -> RepositoryJSONObject {
-        try object([
-            ("usages", .array(frame.pressedKeys.map {
-                .number(.uint64(UInt64($0.usage)))
-            })),
-        ])
-    }
-
-    private static func object(
-        _ members: [(String, RepositoryJSONValue)]
-    ) throws -> RepositoryJSONObject {
-        try RepositoryJSONObject(members: members.map {
-            RepositoryJSONMember(key: $0.0, value: $0.1)
-        })
+    static func pointer(_ frame: PointerInteractionFrame) throws -> LiveFrame {
+        guard let kind = RuntimePointerFrameKind(rawValue: frame.kind.rawValue) else { throw RuntimeClientError.invalidResponse }
+        return .pointer(kind, edge: frame.edge.rawValue, geometry: frame.expectedGeometry, x: frame.point.x, y: frame.point.y)
     }
 }
 

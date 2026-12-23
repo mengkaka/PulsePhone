@@ -204,7 +204,7 @@ final class SelfInstallCommandTests: XCTestCase {
             terminatedProcessCount: 3,
             version: "1.2.3"
         )
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             selfInstall: { expected },
             makeQueries: {

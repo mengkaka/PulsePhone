@@ -1,17 +1,16 @@
 import Darwin
 import Foundation
 import PulsePhoneClientCore
-@_spi(PulsePhoneProduct) import PulsePhoneSDK
 import PulsePhoneHostPaths
 import PulsePhoneRuntimeKernel
 import PulsePhoneSharedDefinitions
 
-public enum ProductionRuntimeStopBackendError: Error, Equatable, Sendable {
+package enum ProductionRuntimeStopBackendError: Error, Equatable, Sendable {
     case invalidState
     case runtimeRequestFailed(code: String)
 }
 
-public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
+package final class ProductionRuntimeStopBackend: RuntimeStopBackend,
     @unchecked Sendable
 {
     private static let shutdownTimeout = MonotonicDuration(
@@ -29,7 +28,7 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
     private var recoveryManifest: HelperStateManifest?
     private var shutdownDeadline: MonotonicInstant?
 
-    public init(
+    package init(
         runtimeClient: RuntimeClient,
         runtimeExecutablePath: String,
         processSystem: any VerifiedRecoveryProcessSystem =
@@ -42,16 +41,16 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
         self.poller = poller
     }
 
-    public static func bundled() throws -> ProductionRuntimeStopBackend {
-        let appPath = try PulsePhoneSDKProductBridge.currentAppPath()
+    package static func bundled() throws -> ProductionRuntimeStopBackend {
+        let appPath = try PulsePhone.currentAppPath()
         return ProductionRuntimeStopBackend(
-            runtimeClient: try PulsePhoneSDKProductBridge.runtimeClient(role: .cli),
+            runtimeClient: try PulsePhone.bundledCLI().client,
             runtimeExecutablePath: appPath.bundlePath
                 + "/Contents/Helpers/PulsePhoneRuntime"
         )
     }
 
-    public func acquireBootstrapLock(
+    package func acquireBootstrapLock(
         canonicalUDID: CanonicalUDID
     ) throws {
         let acquired = try BootstrapLock.acquire(for: canonicalUDID)
@@ -67,7 +66,7 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
         }
     }
 
-    public func releaseBootstrapLock() {
+    package func releaseBootstrapLock() {
         stateLock.withLock {
             eofReceipt = nil
             recoveryManifest = nil
@@ -76,7 +75,7 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
         }
     }
 
-    public func recheck(
+    package func recheck(
         canonicalUDID: CanonicalUDID
     ) throws -> RuntimeStopGenerationState {
         let lock = try requiredBootstrapLock(for: canonicalUDID)
@@ -131,7 +130,7 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
         }
     }
 
-    public func waitOrRecover(
+    package func waitOrRecover(
         canonicalUDID: CanonicalUDID,
         state: RuntimeStopGenerationState
     ) throws -> Bool {
@@ -181,7 +180,7 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
         }
     }
 
-    public func requestStop(
+    package func requestStop(
         canonicalUDID: CanonicalUDID,
         kind: RuntimeStopRequestKind
     ) throws -> Bool {
@@ -206,7 +205,7 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
         return response.accepted
     }
 
-    public func waitForSocketEOF(
+    package func waitForSocketEOF(
         canonicalUDID: CanonicalUDID
     ) throws -> Bool {
         let receipt = stateLock.withLock { () -> RuntimeSocketEOFReceipt? in
@@ -223,7 +222,7 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
         }
     }
 
-    public func probeRuntimeLockReleased(
+    package func probeRuntimeLockReleased(
         canonicalUDID: CanonicalUDID
     ) throws -> Bool {
         let lock = try requiredBootstrapLock(for: canonicalUDID)

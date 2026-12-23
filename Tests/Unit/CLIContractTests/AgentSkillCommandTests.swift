@@ -154,7 +154,7 @@ final class AgentSkillCommandTests: XCTestCase {
 
     func testDispatcherPassesRepeatableTargetsAndRendersJSON() throws {
         let recorder = RecordingAgentSkillManager()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
             makeAgentSkillManager: { recorder },
             makeQueries: { throw CLIProductionBackendError.standard(code: "internalFailure") }

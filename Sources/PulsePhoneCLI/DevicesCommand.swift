@@ -1,5 +1,6 @@
+import PulsePhoneSDK
 import Foundation
-import PulsePhoneClientCore
+import struct PulsePhoneClientCore.DeviceListResult
 
 public enum LocalDeviceCommandOutputMode: Sendable {
     case human
@@ -21,9 +22,9 @@ enum LocalDeviceCommandRendering {
 }
 
 public struct DevicesCommand: Sendable {
-    private let queries: LocalDeviceQueries
+    private let queries: PulsePhoneDiscovery
 
-    public init(queries: LocalDeviceQueries) {
+    package init(queries: PulsePhoneDiscovery) {
         self.queries = queries
     }
 
@@ -31,6 +32,10 @@ public struct DevicesCommand: Sendable {
         outputMode: LocalDeviceCommandOutputMode
     ) throws -> String {
         let result = try queries.devices()
+        return try Self.render(result, outputMode: outputMode)
+    }
+
+    static func render(_ result: DeviceListResult, outputMode: LocalDeviceCommandOutputMode) throws -> String {
         switch outputMode {
         case .json:
             return try LocalDeviceCommandRendering.json(result)

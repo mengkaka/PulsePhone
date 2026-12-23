@@ -1,7 +1,8 @@
 import Foundation
 import PulsePhoneAvailability
 import PulsePhoneCommandCatalog
-import PulsePhoneCommandPlanner
+import enum PulsePhoneCommandPlanner.CompatibilityDisposition
+import enum PulsePhoneCommandPlanner.PlanningAvailability
 
 public enum ToolbarCompatibilityProjection: Equatable, Sendable {
     case compatible

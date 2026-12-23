@@ -1,4 +1,4 @@
-import PulsePhoneClientCore
+import struct PulsePhoneClientCore.ReplayTraceStartResult
 import PulsePhoneSharedDefinitions
 
 public struct TraceStartCommandResult: Codable, Equatable, Sendable {

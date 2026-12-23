@@ -1,4 +1,6 @@
-import PulsePhoneRuntimeState
+import struct PulsePhoneRuntimeState.ObservationStreamReset
+import struct PulsePhoneRuntimeState.RuntimeObservation
+import struct PulsePhoneRuntimeState.RuntimePointerProjection
 import PulsePhoneSharedDefinitions
 
 public enum InputOverlaySource: String, Equatable, Sendable {

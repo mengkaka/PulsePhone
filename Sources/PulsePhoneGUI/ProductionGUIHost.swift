@@ -4,11 +4,24 @@ import Darwin
 import Dispatch
 import Foundation
 import OSLog
-import PulsePhoneClientCore
-@_spi(PulsePhoneProduct) import PulsePhoneSDK
+import enum PulsePhoneClientCore.AtomicOutputFileError
+import enum PulsePhoneClientCore.GUIAuthorizationState
+import struct PulsePhoneClientCore.LiveAttachment
+import enum PulsePhoneClientCore.LocalDeviceFactsProbeError
+import enum PulsePhoneClientCore.LocalDeviceQueryError
+import class PulsePhoneClientCore.ProductionAtomicOutputFileSystem
+import struct PulsePhoneClientCore.ProductionRuntimeCaptureReadyTransition
+import enum PulsePhoneClientCore.ProductionRuntimeLiveSessionError
+import struct PulsePhoneClientCore.ProductionRuntimeLiveStream
+import enum PulsePhoneClientCore.RuntimeClientError
+import struct PulsePhoneClientCore.USBDiscoveredDevice
+import PulsePhoneSDK
 import PulsePhoneHostPaths
 import PulsePhoneMedia
-import PulsePhoneRuntimeState
+import struct PulsePhoneRuntimeState.ObservationStreamReset
+import struct PulsePhoneRuntimeState.RuntimeObservation
+import enum PulsePhoneRuntimeState.RuntimePointerFrameKind
+import struct PulsePhoneRuntimeState.RuntimePointerProjection
 import PulsePhoneSharedDefinitions
 import UniformTypeIdentifiers
 
@@ -194,8 +207,7 @@ public final class ProductionGUIHostWindowController:
                 let session = try self.runtimeSessionFactory(target)
                 defer { try? session.close() }
                 let result = try session.submit(
-                    commandID: "button.home",
-                    rawArguments: [:],
+                    .device(DeviceAction(.home)),
                     actionID: CanonicalUUID(value: UUID())
                 )
                 guard result["outcome"]?.stringValue != "succeeded" else {
@@ -245,11 +257,7 @@ public final class ProductionGUIHostWindowController:
         )
         self.screenshotSavePresenter = Self.presentScreenshotSave
         self.runtimeSessionFactory = { target in
-            try PulsePhoneSDKProductBridge.openLiveSession(
-                role: .gui,
-                target: target,
-                activation: .ensureRunning
-            )
+            try PulsePhone.bundledGUI().boundDevice(target).liveSession()
         }
         self.sourceTargetSnapshotProvider = Self.productionSourceTargetSnapshot
         self.runtimeRetryDelaysNanoseconds = [
@@ -1940,13 +1948,7 @@ public final class ProductionGUIHostWindowController:
             let failure: ProductionPointerInteractionFailure?
             do {
                 stream = try session.openStream(
-                    commandID: "gui.pointer.interaction",
-                    rawArguments: [
-                        "geometryRevision": String(geometry.geometryRevision),
-                        "logicalHeight": String(geometry.logicalHeight),
-                        "logicalWidth": String(geometry.logicalWidth),
-                        "orientation": geometry.orientation.rawValue,
-                    ],
+                    .pointer(geometry),
                     actionID: CanonicalUUID(value: UUID()),
                     interactionID: interactionID
                 )
@@ -2117,8 +2119,7 @@ public final class ProductionGUIHostWindowController:
                     try session.sendFrame(
                         stream: stream,
                         sequence: item.sequence,
-                        frameKind: item.frame.kind.rawValue,
-                        payload: payload,
+                        frame: payload,
                         clientSubmittedMonotonicNanoseconds:
                             SystemMonotonicClock().now().nanoseconds
                     )
@@ -2497,8 +2498,7 @@ public final class ProductionGUIHostWindowController:
             let stream: ProductionRuntimeLiveStream?
             do {
                 stream = try session.openStream(
-                    commandID: "gui.keyboard.interaction",
-                    rawArguments: [:],
+                    .keyboard,
                     actionID: CanonicalUUID(value: UUID()),
                     interactionID: interactionID
                 )
@@ -2558,15 +2558,11 @@ public final class ProductionGUIHostWindowController:
         runtimeQueue.async { [weak self] in
             var deliveryFailed = false
             for item in pending {
-                guard let payload = try? ProductionGUIHostFramePayload.keyboard(
-                    item.frame
-                ) else { continue }
                 do {
                     try session.sendFrame(
                         stream: stream,
                         sequence: item.sequence,
-                        frameKind: "pressedSet",
-                        payload: payload,
+                        frame: .keyboard(item.frame.pressedKeys.map { UInt64($0.usage) }),
                         clientSubmittedMonotonicNanoseconds:
                             SystemMonotonicClock().now().nanoseconds
                     )
@@ -3284,8 +3280,7 @@ public final class ProductionGUIHostWindowController:
             let clientErrorCode: String?
             do {
                 result = try session.submit(
-                    commandID: commandID,
-                    rawArguments: arguments,
+                    LiveAction(toolbar: commandID, inputs: arguments),
                     actionID: actionID
                 )
                 clientErrorCode = nil
@@ -4062,13 +4057,13 @@ public final class ProductionGUIHostWindowController:
     private static func productionSourceTargetSnapshot(
         _ target: CanonicalUDID
     ) throws -> ProductionLiveSourceTargetSnapshot {
-        let discovery: USBDeviceDiscovery
+        let discovery: PulsePhoneDiscovery
         do {
-            discovery = try PulsePhoneSDKProductBridge.localDeviceDiscovery()
+            discovery = try PulsePhone.bundledGUI().queries
         } catch {
             throw LocalDeviceFactsProbeError.invalidExecutable
         }
-        let snapshot = try discovery.discover()
+        let snapshot = try discovery.snapshot()
         guard let selected = snapshot.device(for: target) else {
             throw LocalDeviceQueryError.deviceNotFound(target)
         }

@@ -1,3 +1,4 @@
+import PulsePhoneSDK
 import Foundation
 import PulsePhoneCLI
 @testable import PulsePhoneClientCore
@@ -77,11 +78,11 @@ final class LocalDeviceQueryTests: XCTestCase {
         XCTAssertEqual(result.probeProvenance, .snapshot)
         // The human entry needs the explicit target too: an iPad is never a default target.
         XCTAssertThrowsError(
-            try DeviceInfoCommand(queries: queries).run(outputMode: .human)
+            try DeviceInfoCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(outputMode: .human)
         ) { error in
             XCTAssertEqual(error as? LocalDeviceQueryError, .noDeviceConnected)
         }
-        let human = try DeviceInfoCommand(queries: queries).run(
+        let human = try DeviceInfoCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(
             canonicalUDID: CanonicalUDID(canonicalString: "AAAA"),
             outputMode: .human
         )
@@ -99,7 +100,7 @@ final class LocalDeviceQueryTests: XCTestCase {
 
         let object = try XCTUnwrap(
             JSONSerialization.jsonObject(
-                with: Data(try DevicesCommand(queries: queries).run(outputMode: .json).utf8)
+                with: Data(try DevicesCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(outputMode: .json).utf8)
             ) as? [String: Any]
         )
         let rows = try XCTUnwrap(object["devices"] as? [[String: Any]])
@@ -111,7 +112,7 @@ final class LocalDeviceQueryTests: XCTestCase {
             )
         }
         XCTAssertEqual(
-            try DevicesCommand(queries: queries).run(outputMode: .human),
+            try DevicesCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(outputMode: .human),
             "UDID\tNAME\tCLASS\tOS\tBUILD\n" +
                 "AAAA\tPad\tiPad\t17.0\t21A000\n" +
                 "BBBB\tPhone\tiPhone\t17.0\t21A000"
@@ -181,7 +182,7 @@ final class LocalDeviceQueryTests: XCTestCase {
         let queries = LocalDeviceQueries(
             snapshot: try makeSnapshot([device("AAAA", name: "")])
         )
-        let json = try DeviceInfoCommand(queries: queries).run(outputMode: .json)
+        let json = try DeviceInfoCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(outputMode: .json)
         let object = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
         )
@@ -191,7 +192,7 @@ final class LocalDeviceQueryTests: XCTestCase {
             "probeProvenance",
         ])
 
-        let human = try DeviceInfoCommand(queries: queries).run(outputMode: .human)
+        let human = try DeviceInfoCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(outputMode: .human)
         XCTAssertTrue(human.contains("Name: unknown"))
     }
 
@@ -202,7 +203,7 @@ final class LocalDeviceQueryTests: XCTestCase {
                 device("BBBB", name: ""),
             ])
         )
-        let command = DevicesCommand(queries: queries)
+        let command = DevicesCommand(queries: PulsePhoneDiscovery(fixture: queries))
         let json = try command.run(outputMode: .json)
         let object = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
@@ -228,13 +229,13 @@ final class LocalDeviceQueryTests: XCTestCase {
                 ),
             ])
         )
-        let json = try DeviceStatusCommand(queries: queries).run(outputMode: .json)
+        let json = try DeviceStatusCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(outputMode: .json)
         XCTAssertEqual(
             json,
             #"{"canonicalUDID":"AAAA","condition":"locked","name":"Alpha"}"#
         )
         XCTAssertEqual(
-            try DeviceStatusCommand(queries: queries).run(outputMode: .human),
+            try DeviceStatusCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(outputMode: .human),
             "UDID: AAAA\nName: Alpha\nCondition: locked"
         )
     }

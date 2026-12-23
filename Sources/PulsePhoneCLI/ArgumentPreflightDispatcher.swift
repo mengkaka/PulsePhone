@@ -1,14 +1,25 @@
+import enum PulsePhoneWire.GeneratedStandardErrorRegistry
 import Darwin
 import Foundation
-import PulsePhoneClientCore
-@_spi(PulsePhoneProduct) import PulsePhoneSDK
-import PulsePhoneCommandPlanner
+import enum PulsePhoneClientCore.AtomicOutputFile
+import enum PulsePhoneClientCore.AtomicOutputFileError
+import struct PulsePhoneClientCore.AtomicOutputFilePlan
+import enum PulsePhoneClientCore.LocalDeviceFactsProbeError
+import enum PulsePhoneClientCore.LocalDeviceQueryError
+import class PulsePhoneClientCore.ProductionAtomicOutputFileSystem
+import class PulsePhoneClientCore.RuntimeClientElementSnapshotInterruption
+import struct PulsePhoneClientCore.RuntimeClientElementSnapshotResponse
+import enum PulsePhoneClientCore.RuntimeClientError
+import struct PulsePhoneClientCore.ScreenshotReceivedArtifact
+import PulsePhoneSDK
+import enum PulsePhoneCommandPlanner.ArgumentNormalizationError
+import enum PulsePhoneCommandPlanner.ArgumentNormalizer
+import struct PulsePhoneCommandPlanner.NormalizedArgumentsV1
 import PulsePhoneDeveloperImageAssets
 import PulsePhoneElement
 import PulsePhoneHostPaths
 import PulsePhoneLogging
 import PulsePhoneSharedDefinitions
-import PulsePhoneWire
 
 public struct CLILiveOpenResult: Sendable {
     public let disposition: String
@@ -40,16 +51,10 @@ public struct PulsePhoneCLIProcess: Sendable {
     public typealias DeveloperImageDiagnosticsFactory = @Sendable () throws
         -> DynamicDeveloperImageDiagnostics
 
-    public typealias RuntimeRequest = @Sendable (
-        RuntimeOperationID,
-        CanonicalUDID,
-        RepositoryJSONObject,
-        RuntimeClientActivation,
-        CanonicalUUID
-    ) throws -> RepositoryJSONObject
+    package typealias DeviceFactory = @Sendable (CanonicalUDID) throws -> PulsePhoneDevice
 
     public typealias PreparationProgressOutput = @Sendable (
-        PreparationProgressV1
+        PulsePhoneProgress
     ) -> Void
 
     public typealias LiveOpen = @Sendable (
@@ -82,17 +87,17 @@ public struct PulsePhoneCLIProcess: Sendable {
     private let makeProductVersion: ProductVersionFactory
     private let selfInstall: SelfInstall
     private let makeAgentSkillManager: AgentSkillManagerFactory
-    private let makeQueries: @Sendable () throws -> LocalDeviceQueries
+    private let makeQueries: @Sendable () throws -> PulsePhoneDiscovery
     private let makeActionLogMaintenance: ActionLogMaintenanceFactory
     private let makeDeveloperImageDiagnostics: DeveloperImageDiagnosticsFactory
-    private let runtimeRequest: RuntimeRequest
+    private let device: DeviceFactory
     private let preparationProgressOutput: PreparationProgressOutput
     private let productionRuntimeStop: RuntimeStop?
     private let elementSnapshotRequest: ElementSnapshotRequest
     private let screenshotRequest: ScreenshotRequest
     private let liveOpen: LiveOpen
 
-    public init(
+    package init(
         makeStaticSurface: @escaping StaticSurfaceFactory = {
             try CLIStaticSurface.bundled()
         },
@@ -111,7 +116,7 @@ public struct PulsePhoneCLIProcess: Sendable {
         makeAgentSkillManager: @escaping AgentSkillManagerFactory = {
             throw CLIProductionBackendError.standard(code: "internalFailure")
         },
-        makeQueries: @escaping @Sendable () throws -> LocalDeviceQueries,
+        makeQueries: @escaping @Sendable () throws -> PulsePhoneDiscovery,
         makeDeveloperImageDiagnostics: @escaping DeveloperImageDiagnosticsFactory = {
             let anchor = try POSIXHostPathSystem().openDeveloperImageStoreAnchor()
             let root = URL(fileURLWithPath: anchor.logicalPath)
@@ -136,9 +141,7 @@ public struct PulsePhoneCLIProcess: Sendable {
         makeActionLogMaintenance: @escaping ActionLogMaintenanceFactory = {
             try ProductionActionLogMaintenance.bundled()
         },
-        runtimeRequest: @escaping RuntimeRequest = { _, _, _, _, _ in
-            throw CLIProductionBackendError.standard(code: "runtimeFailed")
-        },
+        device: @escaping DeviceFactory = { _ in throw CLIProductionBackendError.standard(code: "runtimeFailed") },
         preparationProgressOutput: @escaping PreparationProgressOutput = { _ in },
         runtimeStop: RuntimeStop? = nil,
         elementSnapshotRequest: @escaping ElementSnapshotRequest = { _, _, _, _, _ in
@@ -158,7 +161,7 @@ public struct PulsePhoneCLIProcess: Sendable {
         self.makeQueries = makeQueries
         self.makeDeveloperImageDiagnostics = makeDeveloperImageDiagnostics
         self.makeActionLogMaintenance = makeActionLogMaintenance
-        self.runtimeRequest = runtimeRequest
+        self.device = device
         self.preparationProgressOutput = preparationProgressOutput
         self.productionRuntimeStop = runtimeStop
         self.elementSnapshotRequest = elementSnapshotRequest
@@ -188,7 +191,7 @@ public struct PulsePhoneCLIProcess: Sendable {
                 ProductionAgentSkillManager()
             },
             makeQueries: {
-                try PulsePhoneSDKProductBridge.localDeviceQueries()
+                try PulsePhone.bundledCLI().queries
             },
             makeActionLogMaintenance: {
                 do {
@@ -197,25 +200,10 @@ public struct PulsePhoneCLIProcess: Sendable {
                     throw CLIProductionBackendError.standard(code: "unsafeHostPath")
                 }
             },
-            runtimeRequest: { operation, target, body, activation, requestID in
-                let commandTimeout = body["commandID"]?.stringValue.map {
-                    RuntimeClient.commandRequestTimeoutSeconds($0)
-                } ?? RuntimeClient.requestTimeoutSeconds
-                let timeout: Int? = operation == .runtimePrepareCapabilities
-                    && body["mode"]?.stringValue == "waitForTerminal"
-                    ? nil
-                    : commandTimeout
-                return try PulsePhoneSDKProductBridge.request(
-                    role: .cli,
-                    operation: operation,
-                    target: target,
-                    body: body,
-                    activation: activation,
-                    requestID: requestID,
-                    timeoutSeconds: timeout,
-                    onPreparationProgress: preparationProgressOutput
-                )
+            device: { target in
+                try PulsePhone.bundledCLI().boundDevice(target, progress: preparationProgressOutput)
             },
+            preparationProgressOutput: preparationProgressOutput,
             runtimeStop: { target, outputMode in
                 try RuntimeStopCommand(
                     backend: ProductionRuntimeStopBackend.bundled()
@@ -231,46 +219,13 @@ public struct PulsePhoneCLIProcess: Sendable {
                     interruption: interruption
                 )
                 defer { signalMonitor.stop() }
-                return try PulsePhoneSDKProductBridge.requestElementSnapshot(
-                    role: .cli,
-                    target: target,
-                    body: try Self.makeObject([
-                        ("actionID", .string(actionID.canonicalString)),
-                        ("canonicalUDID", .string(target.rawValue)),
-                        ("commandID", .string("element.snapshot")),
-                        (
-                            "normalizedArguments",
-                            .object(try Self.elementSnapshotArguments(
-                                format: format,
-                                internalAnalyzers: internalAnalyzers
-                            ))
-                        ),
-                    ]),
-                    activation: .ensureRunning,
-                    requestID: requestID,
-                    expectsAnnotation: format != "json",
-                    interruption: interruption,
-                    timeoutSeconds: RuntimeClient.preparationRequestTimeoutSeconds,
-                    onPreparationProgress: preparationProgressOutput
-                )
+                return try PulsePhone.bundledCLI().boundDevice(target, progress: preparationProgressOutput)
+                    .elementSnapshot(format: format, analyzers: internalAnalyzers, requestID: requestID,
+                                     actionID: actionID, interruption: interruption)
             },
             screenshotRequest: { requestID, actionID, target, outputPath in
-                let response = try PulsePhoneSDKProductBridge.requestScreenshot(
-                    role: .cli,
-                    target: target,
-                    body: try Self.makeObject([
-                        ("actionID", .string(actionID.canonicalString)),
-                        ("canonicalUDID", .string(target.rawValue)),
-                        ("commandID", .string(ScreenshotCommand.commandID)),
-                        ("normalizedArguments", .object(try Self.makeObject([
-                            ("outputPath", .string(outputPath)),
-                        ]))),
-                    ]),
-                    activation: .ensureRunning,
-                    requestID: requestID,
-                    timeoutSeconds: RuntimeClient.preparationRequestTimeoutSeconds,
-                    onPreparationProgress: preparationProgressOutput
-                )
+                let response = try PulsePhone.bundledCLI().boundDevice(target, progress: preparationProgressOutput)
+                    .screenshot(.client(output: outputPath), requestID: requestID, actionID: actionID)
                 guard response.result["outcome"]?.stringValue == "succeeded",
                       let artifact = response.artifact
                 else {
@@ -472,7 +427,7 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "device.list":
             let queries = try makeQueries()
             let result = try queries.devices()
-            let human = try DevicesCommand(queries: queries).run(outputMode: .human)
+            let human = try DevicesCommand.render(result, outputMode: .human)
             return try adapter.success(
                 commandID: "device.list",
                 target: .global,
@@ -483,10 +438,7 @@ public struct PulsePhoneCLIProcess: Sendable {
             let target = try parseTargetOnly(parsed)
             let queries = try makeQueries()
             let result = try queries.deviceInfo(canonicalUDID: target)
-            let human = try DeviceInfoCommand(queries: queries).run(
-                canonicalUDID: target,
-                outputMode: .human
-            )
+            let human = try DeviceInfoCommand.render(result, outputMode: .human)
             return try adapter.success(
                 commandID: "device.info",
                 target: .device(result.canonicalUDID),
@@ -497,10 +449,7 @@ public struct PulsePhoneCLIProcess: Sendable {
             let target = try parseTargetOnly(parsed)
             let queries = try makeQueries()
             let result = try queries.deviceStatus(canonicalUDID: target)
-            let human = try DeviceStatusCommand(queries: queries).run(
-                canonicalUDID: target,
-                outputMode: .human
-            )
+            let human = try DeviceStatusCommand.render(result, outputMode: .human)
             return try adapter.success(
                 commandID: "device.status",
                 target: .device(result.canonicalUDID),
@@ -512,9 +461,8 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "device.prepare":
             return try directControl(
                 commandID: "device.prepare",
-                operation: .runtimePrepareCapabilities,
+                control: .prepare,
                 parsed: parsed,
-                activation: .ensureRunning,
                 adapter: adapter
             )
         case "live.launch":
@@ -522,16 +470,7 @@ public struct PulsePhoneCLIProcess: Sendable {
             let requestID = CanonicalUUID(value: UUID())
             let preparation: RepositoryJSONObject
             do {
-                preparation = try runtimeRequest(
-                    .runtimePrepareCapabilities,
-                    target,
-                    try object([
-                        ("canonicalUDID", .string(target.rawValue)),
-                        ("mode", .string("startOnly")),
-                    ]),
-                    .ensureRunning,
-                    requestID
-                )
+                preparation = try device(target).control(.beginLivePreparation, requestID: requestID)
             } catch {
                 return try backendFailure(
                     error,
@@ -587,7 +526,6 @@ public struct PulsePhoneCLIProcess: Sendable {
             let point = try required(parsed, "--x") + "," + required(parsed, "--y")
             return try submit(
                 commandID: "touch.tap",
-                schemaID: "normalizedPoint.v1",
                 rawArguments: ["point": point],
                 parsed: parsed,
                 adapter: adapter
@@ -596,7 +534,6 @@ public struct PulsePhoneCLIProcess: Sendable {
             let commandID = invocation.commandID
             return try submit(
                 commandID: commandID,
-                schemaID: "linearGesture.v1",
                 rawArguments: [
                     "durationMs": try required(parsed, "--duration"),
                     "from": try required(parsed, "--from"),
@@ -608,7 +545,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "device.rotate":
             return try submit(
                 commandID: "device.rotate",
-                schemaID: "rotateDirection.v2",
                 rawArguments: ["direction": try required(parsed, "--direction")],
                 parsed: parsed,
                 adapter: adapter
@@ -616,7 +552,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "text.type":
             return try submit(
                 commandID: "text.type",
-                schemaID: "utf8Text.v1",
                 rawArguments: ["text": try required(parsed, "--text")],
                 parsed: parsed,
                 adapter: adapter
@@ -624,7 +559,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "text.key":
             return try submit(
                 commandID: "text.key",
-                schemaID: "textKey.v1",
                 rawArguments: [
                     "command": String(parsed.flags.contains("--command")),
                     "control": String(parsed.flags.contains("--control")),
@@ -639,7 +573,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "text.cursor":
             return try submit(
                 commandID: "text.cursor",
-                schemaID: "textCursor.v1",
                 rawArguments: [
                     "count": parsed.values["--count"] ?? "1",
                     "move": try required(parsed, "--move"),
@@ -651,7 +584,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "text.clear", "text.inputSource.next":
             return try submit(
                 commandID: invocation.commandID,
-                schemaID: "optionalTarget.v1",
                 rawArguments: [:],
                 parsed: parsed,
                 adapter: adapter
@@ -659,7 +591,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "app.install":
             return try submit(
                 commandID: "app.install",
-                schemaID: "ipaPath.v1",
                 rawArguments: [
                     "ipaPath": try absolutePath(required(parsed, "--path")),
                 ],
@@ -669,7 +600,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "app.list":
             return try submit(
                 commandID: "app.list",
-                schemaID: "optionalTarget.v1",
                 rawArguments: [:],
                 parsed: parsed,
                 adapter: adapter
@@ -683,7 +613,6 @@ public struct PulsePhoneCLIProcess: Sendable {
             }
             return try submit(
                 commandID: "app.launch",
-                schemaID: "appLaunch.v1",
                 rawArguments: arguments,
                 parsed: parsed,
                 adapter: adapter
@@ -691,7 +620,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "app.uninstall":
             return try submit(
                 commandID: invocation.commandID,
-                schemaID: "bundleID.v1",
                 rawArguments: [
                     "bundleID": try required(parsed, "--bundle-id"),
                 ],
@@ -702,7 +630,6 @@ public struct PulsePhoneCLIProcess: Sendable {
              "button.mute", "button.volumeDown", "button.volumeUp":
             return try submit(
                 commandID: invocation.commandID,
-                schemaID: "none.v1",
                 rawArguments: [:],
                 parsed: parsed,
                 adapter: adapter
@@ -720,17 +647,15 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "trace.start":
             return try directControl(
                 commandID: "trace.start",
-                operation: .runtimeStartReplayTrace,
+                control: .startTrace,
                 parsed: parsed,
-                activation: .ensureRunning,
                 adapter: adapter
             )
         case "trace.stop":
             return try directControl(
                 commandID: "trace.stop",
-                operation: .runtimeStopReplayTrace,
+                control: .stopTrace,
                 parsed: parsed,
-                activation: .existingOnly,
                 adapter: adapter,
                 absentCode: "noActiveTrace",
                 allowDisconnectedExplicit: true
@@ -738,17 +663,15 @@ public struct PulsePhoneCLIProcess: Sendable {
         case "diagnostics.start":
             return try directControl(
                 commandID: "diagnostics.start",
-                operation: .runtimeStartDiagnostics,
+                control: .startDiagnostics,
                 parsed: parsed,
-                activation: .ensureRunning,
                 adapter: adapter
             )
         case "diagnostics.stop":
             return try directControl(
                 commandID: "diagnostics.stop",
-                operation: .runtimeStopDiagnostics,
+                control: .stopDiagnostics,
                 parsed: parsed,
-                activation: .existingOnly,
                 adapter: adapter,
                 absentCode: "noActiveDiagnostics",
                 allowDisconnectedExplicit: true
@@ -764,37 +687,16 @@ public struct PulsePhoneCLIProcess: Sendable {
 
     private func submit(
         commandID: String,
-        schemaID: String,
         rawArguments: [String: String],
         parsed: ParsedOptions,
         adapter: CLIOutputAdapter
     ) throws -> CLITerminalOutput {
         let target = try resolveTarget(parsed)
-        let normalized = try ArgumentNormalizer.normalize(
-            schemaID: schemaID,
-            raw: rawArguments
-        )
-        let requestID = CanonicalUUID(value: UUID())
-        let actionID = CanonicalUUID(value: UUID())
-        let body = try object([
-            ("actionID", .string(actionID.canonicalString)),
-            ("canonicalUDID", .string(target.rawValue)),
-            ("commandID", .string(commandID)),
-            ("normalizedArguments", .object(try object(
-                normalized.values.map { key, value in
-                    (key, .string(Self.normalizedString(value)))
-                }
-            ))),
-        ])
+        guard let kind = DeviceAction.Kind(rawValue: commandID) else { throw CLIProcessError.invalidArguments }
+        let action = try DeviceAction(kind, rawArguments)
         let response: RepositoryJSONObject
         do {
-            response = try runtimeRequest(
-                .commandSubmit,
-                target,
-                body,
-                .ensureRunning,
-                requestID
-            )
+            response = try device(target).perform(action)
         } catch {
             return try backendFailure(
                 error,
@@ -1056,9 +958,8 @@ public struct PulsePhoneCLIProcess: Sendable {
 
     private func directControl(
         commandID: String,
-        operation: RuntimeOperationID,
+        control: DeviceControl,
         parsed: ParsedOptions,
-        activation: RuntimeClientActivation,
         adapter: CLIOutputAdapter,
         absentCode: String? = nil,
         allowDisconnectedExplicit: Bool = false
@@ -1067,21 +968,8 @@ public struct PulsePhoneCLIProcess: Sendable {
             parsed,
             allowDisconnectedExplicit: allowDisconnectedExplicit
         )
-        var members: [(String, RepositoryJSONValue)] = [
-            ("canonicalUDID", .string(target.rawValue)),
-        ]
-        if operation == .runtimePrepareCapabilities {
-            members.append(("mode", .string("waitForTerminal")))
-        }
-        let body = try object(members)
         do {
-            let response = try runtimeRequest(
-                operation,
-                target,
-                body,
-                activation,
-                CanonicalUUID(value: UUID())
-            )
+            let response = try device(target).control(control)
             return try renderRuntimeResult(
                 response,
                 commandID: commandID,
@@ -1089,7 +977,7 @@ public struct PulsePhoneCLIProcess: Sendable {
                 adapter: adapter
             )
         } catch let RuntimeClientError.socketUnavailable(errno) {
-            guard case .existingOnly = activation, let absentCode else {
+            guard let absentCode else {
                 return try backendFailure(
                     RuntimeClientError.socketUnavailable(errno: errno),
                     commandID: commandID,
@@ -1151,16 +1039,7 @@ public struct PulsePhoneCLIProcess: Sendable {
 
     private func runtimeStatusState(for target: CanonicalUDID) throws -> String {
         do {
-            let body = try object([
-                ("canonicalUDID", .string(target.rawValue)),
-            ])
-            let response = try runtimeRequest(
-                .runtimeRuntimeStatus,
-                target,
-                body,
-                .existingOnly,
-                CanonicalUUID(value: UUID())
-            )
+            let response = try device(target).control(.status)
             guard response["outcome"]?.stringValue == StandardOutcome.succeeded.rawValue
             else {
                 let code = response["error"]?.objectValue?["code"]?.stringValue
@@ -1224,17 +1103,8 @@ public struct PulsePhoneCLIProcess: Sendable {
                 )
             }
         }
-        let body = try object([
-            ("canonicalUDID", .string(target.rawValue)),
-        ])
         do {
-            let response = try runtimeRequest(
-                .runtimeStopIfIdle,
-                target,
-                body,
-                .existingOnly,
-                CanonicalUUID(value: UUID())
-            )
+            let response = try device(target).control(.stopIfIdle)
             guard response["outcome"]?.stringValue == StandardOutcome.succeeded.rawValue
             else {
                 return try renderRuntimeResult(
@@ -1284,17 +1154,8 @@ public struct PulsePhoneCLIProcess: Sendable {
             return try logsClearAll(adapter: adapter)
         }
         let target = try resolveTarget(parsed, allowDisconnectedExplicit: true)
-        let body = try object([
-            ("canonicalUDID", .string(target.rawValue)),
-        ])
         do {
-            let response = try runtimeRequest(
-                .runtimeClearActionLogs,
-                target,
-                body,
-                .existingOnly,
-                CanonicalUUID(value: UUID())
-            )
+            let response = try device(target).control(.clearLogs)
             return try renderRuntimeResult(
                 response,
                 commandID: "logs.clear.device",
@@ -1364,17 +1225,8 @@ public struct PulsePhoneCLIProcess: Sendable {
         var runtimeFailed = 0
         var runtimeUnknown = 0
         for target in targets {
-            let body = try object([
-                ("canonicalUDID", .string(target.rawValue)),
-            ])
             do {
-                let response = try runtimeRequest(
-                    .runtimeClearActionLogs,
-                    target,
-                    body,
-                    .existingOnly,
-                    CanonicalUUID(value: UUID())
-                )
+                let response = try device(target).control(.clearLogs)
                 switch response["outcome"]?.stringValue {
                 case StandardOutcome.succeeded.rawValue:
                     break
@@ -2010,15 +1862,7 @@ public struct PulsePhoneCLIProcess: Sendable {
         } else {
             requiredCommands = ["app.launch", "screenshot.cli"]
         }
-        guard let body = try? object([
-            ("canonicalUDID", .string(target.rawValue)),
-        ]), let response = try? runtimeRequest(
-            .runtimeGetAvailabilitySnapshot,
-            target,
-            body,
-            .existingOnly,
-            CanonicalUUID(value: UUID())
-        ), response["outcome"]?.stringValue == StandardOutcome.succeeded.rawValue,
+        guard let response = try? device(target).control(.availability), response["outcome"]?.stringValue == StandardOutcome.succeeded.rawValue,
           let commands = response["value"]?.objectValue?["commands"]?.arrayValue
         else { return false }
         let states: [String: String] = Dictionary(uniqueKeysWithValues: commands.compactMap { entry in
@@ -2220,30 +2064,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         })
     }
 
-    private static func makeObject(
-        _ members: [(String, RepositoryJSONValue)]
-    ) throws -> RepositoryJSONObject {
-        try RepositoryJSONObject(members: members.map {
-            RepositoryJSONMember(key: $0.0, value: $0.1)
-        })
-    }
-
-    private static func elementSnapshotArguments(
-        format: String,
-        internalAnalyzers: String?
-    ) throws -> RepositoryJSONObject {
-        var members: [(String, RepositoryJSONValue)] = [
-            ("format", .string(format)),
-        ]
-        if let internalAnalyzers {
-            members.append((
-                "internalAnalyzers",
-                .string(internalAnalyzers)
-            ))
-        }
-        return try makeObject(members)
-    }
-
     private static func extractInternalAnalyzerSelection(
         from arguments: [String]
     ) throws -> (publicArguments: [String], canonicalValue: String?) {
@@ -2280,14 +2100,6 @@ public struct PulsePhoneCLIProcess: Sendable {
         var publicArguments = arguments
         publicArguments.removeSubrange(index...(index + 1))
         return (publicArguments, canonical)
-    }
-
-    private static func normalizedString(_ value: NormalizedArgumentValue) -> String {
-        switch value {
-        case .point(let point): "\(point.x),\(point.y)"
-        case .string(let value): value
-        case .uint64(let value): String(value)
-        }
     }
 
     private static func runtimeErrorCode(_ error: RuntimeClientError) -> String {

@@ -75,7 +75,7 @@ final class CLIStaticHelpTests: XCTestCase {
     func testEveryHelpPathAndCommandsAreStaticAndSideEffectFree() throws {
         let surface = try Self.staticSurface()
         let recorder = SideEffectRecorder()
-        let process = PulsePhoneCLIProcess(
+        let process = fixtureCLI(
             makeStaticSurface: { surface },
             makeQueries: {
                 recorder.record("device")

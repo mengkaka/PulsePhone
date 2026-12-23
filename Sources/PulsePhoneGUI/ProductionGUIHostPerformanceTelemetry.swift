@@ -1,12 +1,14 @@
 import Darwin
 import Foundation
-import PulsePhoneBackendAdapters
-import PulsePhoneClientCore
-@_spi(PulsePhoneProduct) import PulsePhoneSDK
+import struct PulsePhoneBackendAdapters.PointerAcceptedDeliveryObservation
+import protocol PulsePhoneBackendAdapters.PointerAcceptedDeliveryObserver
+import struct PulsePhoneClientCore.LaunchedRuntimeGeneration
+import PulsePhoneSDK
 import PulsePhoneHostPaths
-import PulsePhoneRuntimeState
+import struct PulsePhoneRuntimeState.RuntimeAcceptedPointerDeliveryTelemetry
+import class PulsePhoneRuntimeState.RuntimePointerDeliveryTelemetryBuffer
+import enum PulsePhoneRuntimeState.RuntimePointerFrameKind
 import PulsePhoneSharedDefinitions
-import PulsePhoneWire
 
 public final class ProductionAcceptedPointerDeliveryTelemetryObserver:
     PointerAcceptedDeliveryObserver,
@@ -196,9 +198,9 @@ final class ProductionPerformanceTelemetrySession: @unchecked Sendable {
                 runtimeCleanup: nil
             )
         }
-        let discovery: USBDeviceDiscovery
+        let discovery: PulsePhoneDiscovery
         do {
-            discovery = try PulsePhoneSDKProductBridge.localDeviceDiscovery()
+            discovery = try PulsePhone.bundledGUI().queries
         } catch {
             return ProductionPerformanceTelemetrySession(
                 requiredReconnectCount: requiredReconnectCount,
@@ -213,7 +215,7 @@ final class ProductionPerformanceTelemetrySession: @unchecked Sendable {
             pointerBuffer: ProductionPerformanceTelemetryHub.pointerBuffer,
             processSnapshotProvider: { try provider.snapshot() },
             devicePresenceProvider: {
-                try discovery.discover().device(for: target) != nil
+                try discovery.snapshot().device(for: target) != nil
             },
             runtimeCleanup: { provider.shutdownOwnedRuntime() }
         )
@@ -650,12 +652,8 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
     func snapshot() throws -> ProductionProcessSetSnapshot {
         try rejectParallelGUIHost()
         try ensureRuntime()
-        let health = try PulsePhoneSDKProductBridge.runtimeHealth(
-            role: .gui,
-            target: target,
-            activation: .existingOnly
-        )
-        let healthValue = try successfulValue(health.result)
+        let health = try PulsePhone.bundledGUI().boundDevice(target).telemetryHealth()
+        let healthValue = try successfulValue(health)
         let runtimePID = try pid(healthValue, key: "pid")
         let runtimeEpoch = try uint(healthValue, key: "runtimeEpoch")
         guard healthValue["canonicalUDID"]?.stringValue == target.rawValue,
@@ -720,22 +718,15 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
                     microseconds: ownedRuntime.processStartIdentity.microseconds
                 )
             )
-            let health = try PulsePhoneSDKProductBridge.runtimeHealth(
-                role: .gui,
-                target: target,
-                activation: .existingOnly
-            )
-            let healthValue = try successfulValue(health.result)
+            let health = try PulsePhone.bundledGUI().boundDevice(target).telemetryHealth()
+            let healthValue = try successfulValue(health)
             let runtimePID = try pid(healthValue, key: "pid")
             let runtimeEpoch = try uint(healthValue, key: "runtimeEpoch")
             guard runtimePID == ownedRuntime.pid,
                   lastRuntimeEpoch == nil || lastRuntimeEpoch == runtimeEpoch
             else { return false }
-            let stop = try PulsePhoneSDKProductBridge.runtimeStopIfIdle(
-                role: .gui,
-                target: target
-            )
-            let stopValue = try successfulValue(stop.result)
+            let stop = try PulsePhone.bundledGUI().boundDevice(target).control(.stopIfIdle)
+            let stopValue = try successfulValue(stop)
             guard stopValue["disposition"]?.stringValue == "stopping",
                   try uint(stopValue, key: "runtimeEpoch") == runtimeEpoch
             else { return false }
@@ -748,7 +739,7 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
     private func ensureRuntime() throws {
         guard !runtimeBootstrapAttempted else { return }
         runtimeBootstrapAttempted = true
-        switch try PulsePhoneSDKProductBridge.ensureRuntime(target: target) {
+        switch try PulsePhone.ensureTelemetryRuntime(target: target) {
         case .existing:
             ownedRuntime = nil
         case .launched(let generation):

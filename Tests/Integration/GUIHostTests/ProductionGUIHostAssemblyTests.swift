@@ -1,3 +1,4 @@
+import PulsePhoneSDK
 import AppKit
 import Darwin
 import Dispatch
@@ -586,7 +587,7 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
             ),
             geometry: geometry
         )
-        let payload = try ProductionGUIHostFramePayload.pointer(frame)
+        let payload = try ProductionGUIHostFramePayload.pointer(frame).payload()
         XCTAssertEqual(payload["x"]?.stringValue, "0.5")
         XCTAssertEqual(payload["y"]?.stringValue, "0.75")
         XCTAssertEqual(
@@ -4229,10 +4230,11 @@ private final class MockGUIHostRuntimeSession:
     }
 
     func submit(
-        commandID: String,
-        rawArguments: [String: String],
+        _ action: LiveAction,
         actionID: CanonicalUUID
     ) throws -> RepositoryJSONObject {
+        let commandID = action.commandID
+        let rawArguments = action.arguments
         lock.withLock {
             recordedEvents.append("submit.\(commandID)")
             recordedSubmissions.append((commandID, rawArguments))
@@ -4274,11 +4276,11 @@ private final class MockGUIHostRuntimeSession:
     }
 
     func openStream(
-        commandID: String,
-        rawArguments: [String: String],
+        _ input: LiveInput,
         actionID: CanonicalUUID,
         interactionID: CanonicalUUID
     ) throws -> ProductionRuntimeLiveStream {
+        let commandID = input.commandID
         let supported = commandID == "gui.keyboard.interaction"
             ? supportsKeyboardStreams
             : supportsPointerStreams && commandID == "gui.pointer.interaction"
@@ -4325,10 +4327,11 @@ private final class MockGUIHostRuntimeSession:
     func sendFrame(
         stream: ProductionRuntimeLiveStream,
         sequence: UInt64,
-        frameKind: String,
-        payload: RepositoryJSONObject,
+        frame: LiveFrame,
         clientSubmittedMonotonicNanoseconds: UInt64?
     ) throws {
+        let payload = try frame.payload()
+        let frameKind = frame.kind
         try lock.withLock {
             guard ownedStreams[stream.sessionID] == stream else {
                 throw RuntimeClientError.invalidResponse

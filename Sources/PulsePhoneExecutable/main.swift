@@ -1,17 +1,10 @@
 import Darwin
 import Foundation
-import PulsePhoneAvailability
 import PulsePhoneCLI
-import PulsePhoneClientCore
-@_spi(PulsePhoneProduct) import PulsePhoneSDK
-import PulsePhoneCommandCatalog
-import PulsePhoneCommandPlanner
-import PulsePhoneDeveloperSupportDefinitions
+import PulsePhoneSDK
 import PulsePhoneGUI
 import PulsePhoneHostPaths
-import PulsePhoneMedia
 import PulsePhoneSharedDefinitions
-import PulsePhoneWire
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 if GUIHostProcessEntrypoint.handles(arguments) {
@@ -25,21 +18,14 @@ if arguments.starts(with: ["device", "prepare"]) {
 let outputMode = CLIArgumentPreflight.outputMode(in: arguments)
 let terminal = PulsePhoneCLIProcess.bundled(preparationProgressOutput: { progress in
     guard outputMode == .human else { return }
-    var message = "Preparing \(progress.preparationGroupID): \(progress.phase.rawValue)"
-    let fraction = progress.fraction ?? {
-        guard let completed = progress.completedBytes,
-              let total = progress.totalBytes,
-              total > 0
-        else { return nil }
-        return Double(completed) / Double(total)
-    }()
-    if let fraction {
+    var message = "Preparing \(progress.message ?? ""): \(progress.phase)"
+    if let fraction = progress.fraction {
         message += " \(Int((fraction * 100).rounded(.down)))%"
     }
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }) {
     canonicalUDID, requestID, selectSource in
-    let canonicalAppPath = try PulsePhoneSDKProductBridge.currentAppPath()
+    let canonicalAppPath = try PulsePhone.currentAppPath()
     let hostPaths = try POSIXHostPathSystem().makeHostPathLayout()
     let launcher = try LiveLauncher(
         canonicalAppPath: canonicalAppPath,

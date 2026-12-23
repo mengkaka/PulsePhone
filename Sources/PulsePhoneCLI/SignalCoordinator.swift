@@ -1,7 +1,7 @@
 import Darwin
 import Dispatch
 import Foundation
-import PulsePhoneClientCore
+import class PulsePhoneClientCore.RuntimeClientElementSnapshotInterruption
 import PulsePhoneSharedDefinitions
 
 public enum CLIWorkClass: Equatable, Sendable {
