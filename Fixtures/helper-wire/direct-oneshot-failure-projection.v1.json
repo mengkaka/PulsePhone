@@ -116,12 +116,12 @@
       "expectedResult": {
         "commitState": "notCommitted",
         "error": {
-          "code": "developerSupportUnavailable",
-          "details": {"phase": "mounting", "preparationGroupID": "prep.legacy.developer.v2"}
+          "code": "developerImageIntegrityFailed",
+          "details": {"phase": "validating", "preparationGroupID": "prep.legacy.developer.v2"}
         },
         "outcome": "failed"
       },
-      "name": "classicMountSupportUnavailableBeforeCatalog"
+      "name": "classicMountRejectsInvalidCatalogBeforeDeviceAccess"
     }
   ],
   "schemaVersion": 1

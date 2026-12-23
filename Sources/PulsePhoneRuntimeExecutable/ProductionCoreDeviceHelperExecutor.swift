@@ -2,6 +2,7 @@ import Darwin
 import Dispatch
 import Foundation
 import OSLog
+import PulsePhoneDeveloperImageAssets
 import PulsePhoneHostPaths
 import PulsePhoneRuntimeKernel
 import PulsePhoneRuntimeState
@@ -334,6 +335,7 @@ final class ProductionCoreDeviceHelperExecutor: @unchecked Sendable {
     private let frameAcknowledgementTimeoutMilliseconds: Int32
     private let helperHandshakeTimeoutMilliseconds: Int32
     private let inputTimeoutMilliseconds: Int32
+    private let catalogChannel: DynamicDeveloperImageCatalogStoreConfiguration.Channel
     private let mode: ProductionHelperExecutorMode
     private let runtimeEpoch: UInt64
     private let resourcesURL: URL
@@ -361,6 +363,7 @@ final class ProductionCoreDeviceHelperExecutor: @unchecked Sendable {
         runtimeEpoch: UInt64,
         resourcesURL: URL,
         mode: ProductionHelperExecutorMode = .coreDevice,
+        catalogChannel: DynamicDeveloperImageCatalogStoreConfiguration.Channel = .release,
         supervisorRegistry: ProductionHelperSupervisorRegistry? = nil,
         inputTimeoutMilliseconds: Int32 = 60_000,
         helperHandshakeTimeoutMilliseconds: Int32 = 5_000,
@@ -376,6 +379,7 @@ final class ProductionCoreDeviceHelperExecutor: @unchecked Sendable {
             frameAcknowledgementTimeoutMilliseconds
         self.helperHandshakeTimeoutMilliseconds = helperHandshakeTimeoutMilliseconds
         self.inputTimeoutMilliseconds = inputTimeoutMilliseconds
+        self.catalogChannel = catalogChannel
         self.mode = mode
         self.runtimeEpoch = runtimeEpoch
         self.resourcesURL = resourcesURL
@@ -387,23 +391,27 @@ final class ProductionCoreDeviceHelperExecutor: @unchecked Sendable {
 
     static func bundled(
         runtimeEpoch: UInt64,
+        catalogChannel: DynamicDeveloperImageCatalogStoreConfiguration.Channel,
         supervisorRegistry: ProductionHelperSupervisorRegistry? = nil
     ) throws -> ProductionCoreDeviceHelperExecutor {
         ProductionCoreDeviceHelperExecutor(
             runtimeEpoch: runtimeEpoch,
             resourcesURL: try ProductionRuntimeDeviceCoordinator.bundledContractRoot(),
+            catalogChannel: catalogChannel,
             supervisorRegistry: supervisorRegistry
         )
     }
 
     static func bundledDirect(
         runtimeEpoch: UInt64,
+        catalogChannel: DynamicDeveloperImageCatalogStoreConfiguration.Channel,
         supervisorRegistry: ProductionHelperSupervisorRegistry? = nil
     ) throws -> ProductionCoreDeviceHelperExecutor {
         ProductionCoreDeviceHelperExecutor(
             runtimeEpoch: runtimeEpoch,
             resourcesURL: try ProductionRuntimeDeviceCoordinator.bundledContractRoot(),
             mode: .direct,
+            catalogChannel: catalogChannel,
             supervisorRegistry: supervisorRegistry
         )
     }
@@ -1289,6 +1297,7 @@ final class ProductionCoreDeviceHelperExecutor: @unchecked Sendable {
             helperArguments.append(contentsOf: ["--mode", "oneshot"])
         }
         helperArguments.append(contentsOf: [
+            "--developer-image-catalog-channel", catalogChannel.rawValue,
             "--runtime-epoch", String(runtimeEpoch),
             "--connection-epoch", String(connectionEpoch),
             "--executor-generation", String(generation),

@@ -8,6 +8,7 @@ import (
 
 	"pulsephone/GoHelpers/internal/direct"
 	"pulsephone/GoHelpers/internal/helperapp"
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/processidentity"
 )
 
@@ -24,6 +25,7 @@ func runWithOwner(owner func(*os.File, func(context.Context) int) int) int {
 	flags := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	mode := flags.String("mode", "", "facts or oneshot")
+	catalog := imagecatalog.Bind(flags)
 	runtimeEpoch := flags.Uint64("runtime-epoch", 0, "runtime epoch")
 	connectionEpoch := flags.Uint64("connection-epoch", 0, "connection epoch")
 	executorGeneration := flags.Uint64("executor-generation", 0, "executor generation")
@@ -38,7 +40,7 @@ func runWithOwner(owner func(*os.File, func(context.Context) int) int) int {
 		return 2
 	}
 	if *mode == "facts" {
-		if *runtimeEpoch != 0 || *connectionEpoch != 0 || *executorGeneration != 0 || *rawTransportUDID != "" || *helperBuildID != "" || *manifestHash != "" || *processStartIdentity != "" {
+		if catalog.Specified || *runtimeEpoch != 0 || *connectionEpoch != 0 || *executorGeneration != 0 || *rawTransportUDID != "" || *helperBuildID != "" || *manifestHash != "" || *processStartIdentity != "" {
 			return 2
 		}
 		return direct.RunFacts(os.Stdin, os.Stdout, nil)
@@ -55,6 +57,6 @@ func runWithOwner(owner func(*os.File, func(context.Context) int) int) int {
 	}
 	_ = connectionEpoch
 	return owner(os.Stdin, func(ctx context.Context) int {
-		return direct.RunOneShot(os.Stdin, os.Stdout, direct.OneShotConfig{Context: ctx, RuntimeEpoch: *runtimeEpoch, ConnectionEpoch: *connectionEpoch, ExecutorGeneration: *executorGeneration, RawTransportUDID: *rawTransportUDID, HelperBuildID: *helperBuildID, ManifestHash: *manifestHash, ProcessStartIdentity: *processStartIdentity})
+		return direct.RunOneShot(os.Stdin, os.Stdout, direct.OneShotConfig{CatalogChannel: catalog.Channel, Context: ctx, RuntimeEpoch: *runtimeEpoch, ConnectionEpoch: *connectionEpoch, ExecutorGeneration: *executorGeneration, RawTransportUDID: *rawTransportUDID, HelperBuildID: *helperBuildID, ManifestHash: *manifestHash, ProcessStartIdentity: *processStartIdentity})
 	})
 }

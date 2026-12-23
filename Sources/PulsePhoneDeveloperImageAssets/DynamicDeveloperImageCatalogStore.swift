@@ -20,18 +20,22 @@ public struct DynamicDeveloperImageCatalogStoreConfiguration: Equatable, Sendabl
   public static let release = Self(
     catalogURL: releaseCatalogURL,
     archiveURLPrefixes: [releaseArchiveURLPrefix],
-    catalogDirectoryName: "Catalog"
+    channel: .release
   )
 
   public static let dev = Self(
     catalogURL: devCatalogURL,
     archiveURLPrefixes: [devArchiveURLPrefix, releaseArchiveURLPrefix],
-    catalogDirectoryName: "Catalog-dev"
+    channel: .dev
   )
 
   public let archiveURLPrefixes: [String]
   public let catalogURL: String
-  private let catalogDirectoryNameValue: String
+  public enum Channel: String, Sendable {
+    case release, dev
+  }
+
+  public let channel: Channel
 
   public var archiveURLPrefix: String {
     archiveURLPrefixes.first ?? ""
@@ -41,7 +45,7 @@ public struct DynamicDeveloperImageCatalogStoreConfiguration: Equatable, Sendabl
     self.init(
       catalogURL: catalogURL,
       archiveURLPrefixes: [archiveURLPrefix],
-      catalogDirectoryName: "Catalog"
+      channel: .release
     )
   }
 
@@ -49,21 +53,21 @@ public struct DynamicDeveloperImageCatalogStoreConfiguration: Equatable, Sendabl
     self.init(
       catalogURL: catalogURL,
       archiveURLPrefixes: archiveURLPrefixes,
-      catalogDirectoryName: "Catalog"
+      channel: .release
     )
   }
 
   private init(
     catalogURL: String,
     archiveURLPrefixes: [String],
-    catalogDirectoryName: String
+    channel: Channel
   ) {
     self.catalogURL = catalogURL
     self.archiveURLPrefixes = archiveURLPrefixes
-    self.catalogDirectoryNameValue = catalogDirectoryName
+    self.channel = channel
   }
 
-  var catalogDirectoryName: String { catalogDirectoryNameValue }
+  var catalogDirectoryName: String { channel == .dev ? "Catalog-dev" : "Catalog" }
 
   public static func selected(useDevCatalog: Bool) -> Self {
     useDevCatalog ? .dev : .release

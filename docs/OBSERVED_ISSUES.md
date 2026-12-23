@@ -1673,4 +1673,5 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 根因：`24a36f4` 仅在 Swift 分离 `Catalog-dev`，两个 Go Helper 仍固定读 `Catalog`；CoreDevice 未分类的本地校验错误落入服务启动兜底。classic 同类缺陷由源码确认，未宣称真机复现。
 - 计划及关闭要求：先固定启动合同，再贯通两条 Helper 路径和错误投影；验证异内容双通道、缺失/篡改、并发刷新、重启、真实进程及完整 Gate。0.2.4 (2) packaged 真机无复制、无已挂载复用，分别验证 release、不同摘要的 dev、恢复 release，保留下载、挂载、服务及清理证据。相同远端内容不证明隔离。
 - 2026-12-23 合同 `37c5220`；基线 Go 两条 Helper 路径通过。初轮回归发现旧 fixture 将未连接设备优先于 classic mount 的无效引用；明确先校验带资产请求，不改变独立 query/probe。版本按 owner 改为 0.2.4 (2)，TRD 08 `package-app` 约定的配置下限保持 1，独立打包保留 build 2，不改原 0.2.5 构建状态。
-- 下一动作：验证真实 Helper 在不同摘要、错误通道及重启时的结果。
+- 2026-12-23 合同补充 `7526c4c`。Runtime 将同一配置的封闭 channel 传给两个 Helper 的每次启动；不传目录、不跨通道兜底，校验失败投影为 `developerImageIntegrityFailed/validating`。`build/observations/obs043-20261223/` 下 `go.log`、`race.log` 和 `swift-4.log` 通过：两条模拟设备挂载链在 release 或仅 dev 存在时通过；Swift 启动真实 Go 进程，异摘要、重启、原子替换旧 pin、缺失和跨通道软链接验证通过。正向使用合成目标，仅证明通过本地校验到达设备查找，不是实体挂载。
+- 下一动作：独立打包核对 0.2.4 (2)，执行完整 Gate。

@@ -508,12 +508,14 @@ public struct ProductionRuntimeOperationBackend: Sendable {
         )
         let helperExecutor = try ProductionCoreDeviceHelperExecutor.bundled(
             runtimeEpoch: runtimeEpoch,
+            catalogChannel: dynamicCatalogConfiguration.channel,
             supervisorRegistry: supervisorRegistry
         )
     let directHelperExecutor =
       try ProductionCoreDeviceHelperExecutor
             .bundledDirect(
                 runtimeEpoch: runtimeEpoch,
+                catalogChannel: dynamicCatalogConfiguration.channel,
                 supervisorRegistry: supervisorRegistry
             )
         let screenshotStore = try ProductionScreenshotArtifactStore.bundled(

@@ -19,6 +19,7 @@ import (
 
 	"pulsephone/GoHelpers/internal/coredevice"
 	"pulsephone/GoHelpers/internal/helperapp"
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/protocol"
 )
 
@@ -139,7 +140,7 @@ func TestCoreDeviceHelperProjectsInjectedStartupFailurePhase(t *testing.T) {
 			var output bytes.Buffer
 			status := runWith(coreDeviceStartupFixtureArguments(), &input, &output, io.Discard, func() (string, error) {
 				return "1.000002", nil
-			}, func(runtimeEpoch, executorGeneration uint64, rawTransportUDID string, connectionEpoch uint64, serviceNames map[string]string) (coreDeviceBackend, error) {
+			}, func(runtimeEpoch, executorGeneration uint64, rawTransportUDID string, connectionEpoch uint64, serviceNames map[string]string, channel imagecatalog.Channel) (coreDeviceBackend, error) {
 				return coredevice.NewBackendForRuntimeWithTunnelOpener(runtimeEpoch, executorGeneration, rawTransportUDID, connectionEpoch, serviceNames, test.openTunnel(&events))
 			})
 			if status != 0 {
@@ -180,7 +181,7 @@ func TestCoreDeviceHelperReturnsFailureAfterTerminalResultWhenBackendCloseFails(
 	var output bytes.Buffer
 	status := runWith(coreDeviceStartupFixtureArguments(), &input, &output, io.Discard, func() (string, error) {
 		return "1.000002", nil
-	}, func(uint64, uint64, string, uint64, map[string]string) (coreDeviceBackend, error) {
+	}, func(uint64, uint64, string, uint64, map[string]string, imagecatalog.Channel) (coreDeviceBackend, error) {
 		return backend, nil
 	})
 	if status != 2 || backend.closeCalls != 1 {

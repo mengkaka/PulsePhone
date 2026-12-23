@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"pulsephone/GoHelpers/internal/direct"
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/protocol"
 )
 
@@ -205,7 +206,11 @@ func NewBackend(rawUDID string, connectionEpoch uint64, facetNames map[string]st
 }
 
 func NewBackendForRuntime(runtimeEpoch, executorGeneration uint64, rawUDID string, connectionEpoch uint64, facetNames map[string]string) (*Backend, error) {
-	return NewBackendForRuntimeWithTunnelOpener(runtimeEpoch, executorGeneration, rawUDID, connectionEpoch, facetNames, func(ctx context.Context, udid string) (TunnelLease, error) {
+	return NewBackendForCatalog(runtimeEpoch, executorGeneration, rawUDID, connectionEpoch, facetNames, imagecatalog.Release)
+}
+
+func NewBackendForCatalog(runtimeEpoch, executorGeneration uint64, rawUDID string, connectionEpoch uint64, facetNames map[string]string, channel imagecatalog.Channel) (*Backend, error) {
+	return newBackendForRuntime(runtimeEpoch, executorGeneration, rawUDID, connectionEpoch, facetNames, channel, func(ctx context.Context, udid string) (TunnelLease, error) {
 		deadline := time.Now().Add(60 * time.Second)
 		if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
 			deadline = contextDeadline
@@ -218,9 +223,18 @@ func NewBackendForRuntime(runtimeEpoch, executorGeneration uint64, rawUDID strin
 // deterministic transport lifecycle tests. Production callers use
 // NewBackendForRuntime, which always supplies the userspace tunnel opener.
 func NewBackendForRuntimeWithTunnelOpener(runtimeEpoch, executorGeneration uint64, rawUDID string, connectionEpoch uint64, facetNames map[string]string, openTunnel TunnelOpener) (*Backend, error) {
+	return newBackendForRuntime(runtimeEpoch, executorGeneration, rawUDID, connectionEpoch, facetNames, imagecatalog.Release, openTunnel)
+}
+
+func newBackendForRuntime(runtimeEpoch, executorGeneration uint64, rawUDID string, connectionEpoch uint64, facetNames map[string]string, channel imagecatalog.Channel, openTunnel TunnelOpener) (*Backend, error) {
 	if runtimeEpoch == 0 || executorGeneration == 0 || rawUDID == "" || connectionEpoch == 0 || !validServiceNames(facetNames) {
 		return nil, errors.New("invalid CoreDevice backend configuration")
 	}
+	store, err := NewTrustedPersonalizedImageStore("")
+	if err != nil {
+		return nil, err
+	}
+	store.channel = channel
 	coordinator, err := NewCoordinator(runtimeEpoch, rawUDID, openTunnel, executorGeneration, facetNames)
 	if err != nil {
 		return nil, err
@@ -228,7 +242,7 @@ func NewBackendForRuntimeWithTunnelOpener(runtimeEpoch, executorGeneration uint6
 	if err := coordinator.Attach(connectionEpoch); err != nil {
 		return nil, err
 	}
-	personalized := NewPersonalizedDeveloperSupportSession(nil, nil, nil)
+	personalized := NewPersonalizedDeveloperSupportSession(store, nil, nil)
 	backend := &Backend{
 		runtimeEpoch:       runtimeEpoch,
 		rawUDID:            rawUDID,
@@ -739,6 +753,9 @@ func (backend *Backend) Execute(message protocol.Message) (map[string]any, error
 }
 
 func personalizedRequestFailure(err error) *ProductError {
+	if errors.Is(err, errImageIntegrity) {
+		return &ProductError{Code: "developerImageIntegrityFailed", Phase: "validating", RetireGeneration: true}
+	}
 	if isPersonalizationServiceUnavailable(err) {
 		return &ProductError{
 			Code:  "personalizationServiceUnavailable",

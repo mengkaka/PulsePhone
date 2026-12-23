@@ -6479,6 +6479,114 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         XCTAssertTrue(try context.manifest().helpers.isEmpty)
     }
 
+    func testRealGoHelpersValidateOnlyTheRuntimeCatalogChannel() throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("PulsePhone-Channels-\(UUID().uuidString)")
+        let root = home.appendingPathComponent("Library/Application Support/PulsePhone/DeveloperImages")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: home) }
+        func helper(_ name: String) throws -> TestOnlyHelperLaunchOverride {
+            TestOnlyHelperLaunchOverride(executableURL: try buildTestOnlyGoHelper(
+                repositoryRoot: repositoryRoot(), outputRoot: home, command: name
+            ))
+        }
+        let modern = try helper("pulsephone-coredevice-helper")
+        let legacy = try helper("pulsephone-direct-helper")
+        func files(_ kind: DynamicDeveloperImageAssetKind) -> [String: Data] {
+            Dictionary(uniqueKeysWithValues: DynamicDeveloperImageContentManifest.requiredPaths(for: kind)
+                .map { ($0, Data($0.utf8)) })
+        }
+        func digest(_ files: [String: Data]) throws -> String {
+            try DynamicDeveloperImageContentManifest.sha256(files.map {
+                DynamicDeveloperImageContentFile(path: $0.key, sha256: StableBytes.sha256Hex($0.value),
+                                                 size: UInt64($0.value.count))
+            }.sorted { $0.path < $1.path })
+        }
+        let base = files(.baseImage), classic = files(.developerDiskImage)
+        let baseSHA = try digest(base), classicSHA = try digest(classic)
+        let template = try String(decoding: Self.dynamicClassicCatalogData(), as: UTF8.self)
+            .replacingOccurrences(of: String(repeating: "b", count: 64), with: baseSHA)
+            .replacingOccurrences(of: String(repeating: "d", count: 64), with: classicSHA)
+        func snapshot(_ config: DynamicDeveloperImageCatalogStoreConfiguration,
+                      revision: String) throws -> DynamicDeveloperImageCatalogSnapshot {
+            let bytes = Data(template.replacingOccurrences(of: "2026-08-22.1", with: revision).utf8)
+            return try DynamicDeveloperImageCatalogStore(rootURL: root, configuration: config,
+                fetch: { _, _ in DynamicDeveloperImageCatalogHTTPResponse(data: bytes, etag: nil, statusCode: 200) },
+                now: Date.init).snapshot()
+        }
+        let release = try snapshot(.release, revision: "2026-08-22.1")
+        let dev = try snapshot(.dev, revision: "2026-08-22.2")
+        XCTAssertNotEqual(release.identity, dev.identity)
+        let cache = try DynamicDeveloperImageAssetCache(rootURL: root)
+        let baseRef = try XCTUnwrap(DynamicDeveloperImageCatalog.exactBaseAsset(in: dev.catalog, buildID: "18D70"))
+        let classicRef = try XCTUnwrap(DynamicDeveloperImageCatalog.classicDDI(in: dev.catalog, iosVersion: "14.4"))
+        _ = try cache.importVerifiedContent(baseRef.asset, files: base)
+        _ = try cache.importVerifiedContent(classicRef, files: classic)
+
+        for useDev in [false, true] {
+            let config = DynamicDeveloperImageCatalogStoreConfiguration.selected(useDevCatalog: useDev)
+            let context = try CoreDeviceExecutorTestContext(
+                catalogChannel: config.channel, coreDeviceHelperLaunchOverride: modern,
+                directHelperLaunchOverride: legacy
+            )
+            defer { context.cleanup() }
+            // The helpers inherit HOME at spawn. Only the synthetic target may reach
+            // the device lookup, and only after validating the selected host assets.
+            let previous = String(cString: try XCTUnwrap(getenv("HOME")))
+            // The Go store rejects aliased roots, including macOS's /var -> /private/var.
+            let resolvedHome = try XCTUnwrap(realpath(home.path, nil))
+            defer { free(resolvedHome) }
+            guard setenv("HOME", resolvedHome, 1) == 0 else { throw POSIXError(.EIO) }
+            defer { setenv("HOME", previous, 1) }
+            func check(_ pinned: DynamicDeveloperImageCatalogSnapshot, accepted: Bool, scenario: String) throws {
+                let identity = pinned.identity
+                for direct in [false, true] {
+                    let executor = direct ? context.directExecutor : context.executor
+                    let roles = direct ? ["classic.image", "classic.signature"]
+                                       : ["personalized.buildManifest", "personalized.image"]
+                    let result = try executor.executeOneShot(
+                        requestID: CanonicalUUID(value: UUID()), actionID: CanonicalUUID(value: UUID()),
+                        parentActionID: nil,
+                        routeID: direct ? "legacy.developerSupport.mount" : "coredevice.developerSupport.requestTSS",
+                        backendPayload: [
+                            "assetContentManifestSHA256": .string(direct ? classicSHA : baseSHA),
+                            "catalogCanonicalSHA256": .string(identity.canonicalSHA256),
+                            "catalogRevision": .string(identity.revision),
+                            "deviceContext": .object(["connectionEpoch": .unsignedInteger(1)]),
+                            "fileRoles": .array(roles.map { .string($0) }),
+                            "operation": .string(direct ? "mount" : "requestTSS"),
+                            "preparationAttemptID": .string(UUID().uuidString.lowercased()),
+                            "preparationGroupID": .string(direct ? "prep.legacy.developer.v2" : "prep.coredevice.v2"),
+                        ], device: context.device, connectionEpoch: 1
+                    )
+                    let error = try XCTUnwrap(result["error"]?.objectValue)
+                    let label = "dev=\(useDev) direct=\(direct) scenario=\(scenario)"
+                    XCTAssertEqual(error["code"]?.stringValue, accepted ? "developerSupportUnavailable" : "developerImageIntegrityFailed", label)
+                    XCTAssertEqual(error["details"]?.objectValue?["phase"]?.stringValue,
+                                   accepted ? (direct ? "mounting" : "startingDeviceServices") : "validating", label)
+                    executor.retireForDetach(connectionEpoch: 1)
+                }
+            }
+            try check(useDev ? release : dev, accepted: false, scenario: "other channel")
+            try check(useDev ? dev : release, accepted: true, scenario: "selected after restart")
+            if useDev {
+                // Simulate refresh between pinning and the next helper opening the file.
+                let devDir = root.appendingPathComponent("Catalog-dev")
+                let releaseDir = root.appendingPathComponent("Catalog")
+                let file = devDir.appendingPathComponent("developer-image-catalog.v1.json")
+                let replacement = Data(template.replacingOccurrences(of: "2026-08-22.1", with: "2026-08-22.3").utf8)
+                try replacement.write(to: file, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+                try check(dev, accepted: false, scenario: "superseded pin")
+                try FileManager.default.removeItem(at: devDir)
+                try check(release, accepted: false, scenario: "missing dev must not fall back")
+                try FileManager.default.createSymbolicLink(at: devDir, withDestinationURL: releaseDir)
+                try check(release, accepted: false, scenario: "symlink to matching release")
+            }
+        }
+    }
+
     func testTestOnlyInjectedGoHelpersSatisfyStartupContract() throws {
         let root = repositoryRoot()
         let outputRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -10092,6 +10200,7 @@ private final class CoreDeviceExecutorTestContext: @unchecked Sendable {
         frameAcknowledgementTimeoutMilliseconds: Int32 = 500,
         inputTimeoutMilliseconds: Int32 = 5_000,
         helperHandshakeTimeoutMilliseconds: Int32 = 5_000,
+        catalogChannel: DynamicDeveloperImageCatalogStoreConfiguration.Channel = .release,
         coreDeviceHelperLaunchOverride: TestOnlyHelperLaunchOverride? = nil,
         directHelperLaunchOverride: TestOnlyHelperLaunchOverride? = nil,
         device injectedDevice: ProductionRuntimeDeviceObservation? = nil
@@ -10162,6 +10271,7 @@ private final class CoreDeviceExecutorTestContext: @unchecked Sendable {
         executor = ProductionCoreDeviceHelperExecutor(
             runtimeEpoch: 41,
             resourcesURL: root,
+            catalogChannel: catalogChannel,
             supervisorRegistry: supervisorRegistry,
             inputTimeoutMilliseconds: inputTimeoutMilliseconds,
             helperHandshakeTimeoutMilliseconds: helperHandshakeTimeoutMilliseconds,
@@ -10174,6 +10284,7 @@ private final class CoreDeviceExecutorTestContext: @unchecked Sendable {
             runtimeEpoch: 41,
             resourcesURL: root,
             mode: .direct,
+            catalogChannel: catalogChannel,
             supervisorRegistry: supervisorRegistry,
             inputTimeoutMilliseconds: inputTimeoutMilliseconds,
             helperHandshakeTimeoutMilliseconds: helperHandshakeTimeoutMilliseconds,

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/protocol"
 )
 
@@ -89,6 +90,15 @@ func classicRouteWithLockdown(config OneShotConfig, payload map[string]any, dead
 	if failure != nil {
 		return nil, failure
 	}
+	// Reject a stale or corrupt mount reference before opening any device service.
+	var reference classicReference
+	if operation == "mount" {
+		var err error
+		reference, err = loadClassicReference(config.CatalogChannel, payload["catalogRevision"].(string), payload["catalogCanonicalSHA256"].(string), payload["assetContentManifestSHA256"].(string))
+		if err != nil {
+			return nil, classicFailure("developerImageIntegrityFailed", operation)
+		}
+	}
 	lockdown, err := openLockdown(config.RawTransportUDID, deadline)
 	if err != nil {
 		return nil, classicFailure("developerSupportUnavailable", operation)
@@ -119,15 +129,6 @@ func classicRouteWithLockdown(config OneShotConfig, payload map[string]any, dead
 		}
 		return map[string]any{"mounted": true, "provenance": "mountedUnknownUnverified", "requiredServiceCount": int64(len(classicRequiredServices)), "servicesReady": true}, nil
 	}
-	reference, err := loadClassicReference(
-		payload["catalogRevision"].(string),
-		payload["catalogCanonicalSHA256"].(string),
-		payload["assetContentManifestSHA256"].(string),
-	)
-	if err != nil {
-		return nil, classicFailure("developerImageCatalogMismatch", operation)
-	}
-
 	provenance := "approved"
 	if present {
 		provenance = classicProvenance(signature, reference)
@@ -204,7 +205,7 @@ func validateClassicPayload(config OneShotConfig, payload map[string]any) (strin
 	return operation, nil
 }
 
-func loadClassicReference(revision, catalogCanonicalSHA256, contentManifestSHA256 string) (classicReference, error) {
+func loadClassicReference(channel imagecatalog.Channel, revision, catalogCanonicalSHA256, contentManifestSHA256 string) (classicReference, error) {
 	if !safeClassicComponent(revision, 256) || !lowerHexDigest(catalogCanonicalSHA256) || !lowerHexDigest(contentManifestSHA256) {
 		return classicReference{}, errors.New("catalog component")
 	}
@@ -213,7 +214,11 @@ func loadClassicReference(revision, catalogCanonicalSHA256, contentManifestSHA25
 		return classicReference{}, err
 	}
 	defer store.Close()
-	catalogs, err := openClassicDirectory(store, "Catalog")
+	directory, err := channel.Directory()
+	if err != nil {
+		return classicReference{}, err
+	}
+	catalogs, err := openClassicDirectory(store, directory)
 	if err != nil {
 		return classicReference{}, err
 	}
@@ -570,7 +575,11 @@ func classicProvenance(signature []byte, reference classicReference) string {
 }
 
 func classicFailure(code, operation string) *OperationFailure {
-	return &OperationFailure{Code: code, CommitState: "notCommitted", Outcome: "failed", Stage: classicStage(operation), Details: map[string]any{"phase": classicStage(operation), "preparationGroupID": classicPreparationGroup}}
+	phase := classicStage(operation)
+	if code == "developerImageIntegrityFailed" {
+		phase = "validating"
+	}
+	return &OperationFailure{Code: code, CommitState: "notCommitted", Outcome: "failed", Stage: phase, Details: map[string]any{"phase": phase, "preparationGroupID": classicPreparationGroup}}
 }
 
 func classicMounterFailure(operation string) string {

@@ -18,7 +18,11 @@ func TestPersonalizedRequestFailureMatchesPythonLifecycle(t *testing.T) {
 		t.Fatalf("TSS failure = %#v", tss)
 	}
 
-	other := personalizedRequestFailure(personalizedError("catalog shape"))
+	integrity := personalizedRequestFailure(errImageIntegrity)
+	if integrity.Code != "developerImageIntegrityFailed" || integrity.Phase != "validating" || !integrity.RetireGeneration {
+		t.Fatalf("integrity failure = %#v", integrity)
+	}
+	other := personalizedRequestFailure(personalizedError("developerSupportUnavailable"))
 	if other.Code != "developerSupportUnavailable" || other.Phase != "startingDeviceServices" || !other.RetireGeneration {
 		t.Fatalf("personalized failure = %#v", other)
 	}

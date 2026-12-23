@@ -13,10 +13,12 @@ import (
 	"syscall"
 	"time"
 
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/protocol"
 )
 
 type OneShotConfig struct {
+	CatalogChannel       imagecatalog.Channel
 	Context              context.Context
 	RuntimeEpoch         uint64
 	ConnectionEpoch      uint64

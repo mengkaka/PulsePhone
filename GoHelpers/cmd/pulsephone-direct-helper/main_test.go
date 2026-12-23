@@ -103,3 +103,14 @@ func TestRunDerivesProcessIdentityBeforeHello(t *testing.T) {
 		}
 	}
 }
+
+func TestFactsRejectsCatalogOption(t *testing.T) {
+	old := os.Args
+	defer func() { os.Args = old }()
+	for _, channel := range []string{"release", "dev"} {
+		os.Args = []string{"pulsephone-direct-helper", "--mode", "facts", "--developer-image-catalog-channel", channel}
+		if status := run(); status != 2 {
+			t.Fatalf("facts accepted %q, status %d", channel, status)
+		}
+	}
+}

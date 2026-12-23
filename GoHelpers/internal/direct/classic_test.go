@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/protocol"
 )
 
@@ -130,7 +131,7 @@ func TestClassicReferenceAndAssetLeaseVerifyCanonicalHashes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reference, err := loadClassicReference(revision, catalogCanonicalSHA256, contentManifestSHA256)
+	reference, err := loadClassicReference(imagecatalog.Release, revision, catalogCanonicalSHA256, contentManifestSHA256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestClassicReferenceAndAssetLeaseVerifyCanonicalHashes(t *testing.T) {
 		t.Fatalf("reference = %#v", reference)
 	}
 	for _, candidate := range [][3]string{{"../catalog", catalogCanonicalSHA256, contentManifestSHA256}, {"wrong.revision", catalogCanonicalSHA256, contentManifestSHA256}, {revision, strings.Repeat("b", 64), contentManifestSHA256}} {
-		if _, err := loadClassicReference(candidate[0], candidate[1], candidate[2]); err == nil {
+		if _, err := loadClassicReference(imagecatalog.Release, candidate[0], candidate[1], candidate[2]); err == nil {
 			t.Fatalf("invalid catalog reference accepted: %#v", candidate)
 		}
 	}
@@ -672,24 +673,39 @@ func serveClassicRouteQuery(conn net.Conn, signature []byte, events *[]string) e
 }
 
 func TestClassicRouteMountMatchesLegacyOrderAndCleanup(t *testing.T) {
+	t.Run("release", func(t *testing.T) { exerciseClassicMount(t, imagecatalog.Release) })
+	t.Run("devOnly", func(t *testing.T) { exerciseClassicMount(t, imagecatalog.Dev) })
+}
+
+func exerciseClassicMount(t *testing.T, channel imagecatalog.Channel) {
 	store := createClassicRouteTestStore(t)
+	root, err := classicStorePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if channel == imagecatalog.Dev {
+		if err := os.Rename(filepath.Join(root, "Catalog"), filepath.Join(root, "Catalog-dev")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	events := []string{}
 	client, server := net.Pipe()
+	defer client.Close()
 	serverResult := make(chan error, 1)
 	go func() { serverResult <- serveClassicRouteMount(server, store.image, store.signature, &events) }()
 	lockdown := &classicRouteTestLockdown{events: &events, mounter: &classicRouteRecordingConn{Conn: client, events: &events, name: "mounter"}}
-	result, failure := classicRouteWithLockdown(OneShotConfig{ConnectionEpoch: 7, RawTransportUDID: "raw-device"}, classicRouteTestPayload(store, "mount", []any{classicImageRole, classicSignatureRole}), time.Now().Add(time.Minute), func(udid string, deadline time.Time) (classicLockdown, error) {
+	result, failure := classicRouteWithLockdown(OneShotConfig{CatalogChannel: channel, ConnectionEpoch: 7, RawTransportUDID: "raw-device"}, classicRouteTestPayload(store, "mount", []any{classicImageRole, classicSignatureRole}), time.Now().Add(time.Minute), func(udid string, deadline time.Time) (classicLockdown, error) {
 		if udid != "raw-device" || deadline.IsZero() {
 			t.Fatal("classic opener input")
 		}
 		events = append(events, "lockdown.open")
 		return lockdown, nil
 	})
-	if err := <-serverResult; err != nil {
-		t.Fatal(err)
-	}
 	if failure != nil {
 		t.Fatalf("failure = %#v", failure)
+	}
+	if err := <-serverResult; err != nil {
+		t.Fatal(err)
 	}
 	wantResult := map[string]any{"mounted": true, "provenance": "approved", "requiredServiceCount": int64(2), "servicesReady": true}
 	if !reflect.DeepEqual(result, wantResult) {

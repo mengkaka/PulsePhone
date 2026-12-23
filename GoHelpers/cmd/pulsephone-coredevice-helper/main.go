@@ -11,6 +11,7 @@ import (
 
 	"pulsephone/GoHelpers/internal/coredevice"
 	"pulsephone/GoHelpers/internal/helperapp"
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/processidentity"
 	"pulsephone/GoHelpers/internal/protocol"
 )
@@ -25,7 +26,7 @@ type coreDeviceBackend interface {
 	Close() error
 }
 
-type coreDeviceBackendFactory func(runtimeEpoch, executorGeneration uint64, rawTransportUDID string, connectionEpoch uint64, serviceNames map[string]string) (coreDeviceBackend, error)
+type coreDeviceBackendFactory func(runtimeEpoch, executorGeneration uint64, rawTransportUDID string, connectionEpoch uint64, serviceNames map[string]string, channel imagecatalog.Channel) (coreDeviceBackend, error)
 
 func (values *stringList) String() string { return fmt.Sprint([]string(*values)) }
 
@@ -41,8 +42,8 @@ func main() {
 
 func run() int {
 	return helperapp.RunOwned(os.Stdin, func(ctx context.Context) int {
-		return runWithContext(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, ctx, processidentity.CurrentProcessStartIdentity, func(runtimeEpoch, executorGeneration uint64, rawTransportUDID string, connectionEpoch uint64, serviceNames map[string]string) (coreDeviceBackend, error) {
-			return coredevice.NewBackendForRuntime(runtimeEpoch, executorGeneration, rawTransportUDID, connectionEpoch, serviceNames)
+		return runWithContext(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, ctx, processidentity.CurrentProcessStartIdentity, func(runtimeEpoch, executorGeneration uint64, rawTransportUDID string, connectionEpoch uint64, serviceNames map[string]string, channel imagecatalog.Channel) (coreDeviceBackend, error) {
+			return coredevice.NewBackendForCatalog(runtimeEpoch, executorGeneration, rawTransportUDID, connectionEpoch, serviceNames, channel)
 		})
 	})
 }
@@ -54,6 +55,7 @@ func runWith(arguments []string, stdin io.Reader, stdout io.Writer, stderr io.Wr
 func runWithContext(arguments []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, ctx context.Context, currentProcessStartIdentity func() (string, error), newBackend coreDeviceBackendFactory) int {
 	flags := flag.NewFlagSet("pulsephone-coredevice-helper", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	catalog := imagecatalog.Bind(flags)
 	runtimeEpoch := flags.Uint64("runtime-epoch", 0, "runtime epoch")
 	connectionEpoch := flags.Uint64("connection-epoch", 0, "connection epoch")
 	executorGeneration := flags.Uint64("executor-generation", 0, "executor generation")
@@ -83,7 +85,7 @@ func runWithContext(arguments []string, stdin io.Reader, stdout io.Writer, stder
 	if err != nil {
 		return 2
 	}
-	backend, err := newBackend(*runtimeEpoch, *executorGeneration, *rawTransportUDID, *connectionEpoch, serviceNames)
+	backend, err := newBackend(*runtimeEpoch, *executorGeneration, *rawTransportUDID, *connectionEpoch, serviceNames, catalog.Channel)
 	if err != nil {
 		return 2
 	}

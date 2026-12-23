@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"pulsephone/GoHelpers/internal/direct"
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/protocol"
 )
 
@@ -43,6 +44,8 @@ var (
 	PersonalizedRequestTSSRoles = []string{PersonalizedBuildManifest, PersonalizedImage}
 	PersonalizedMountRoles      = []string{PersonalizedBuildManifest, PersonalizedImage, PersonalizedTrustCache}
 )
+
+var errImageIntegrity = errors.New("developer image integrity failed")
 
 type PersonalizedError struct {
 	Code                              string
@@ -106,6 +109,7 @@ type PersonalizationInputs struct {
 // same owner/mode/hash checks as the Python implementation. Root is injectable
 // so all policy can be tested without touching the user's real cache.
 type TrustedPersonalizedImageStore struct {
+	channel         imagecatalog.Channel
 	Root            string
 	EffectiveUserID uint32
 }
@@ -139,7 +143,11 @@ func (store *TrustedPersonalizedImageStore) LoadReference(revision, catalogCanon
 		return PersonalizedCatalogReference{}, err
 	}
 	defer root.Close()
-	catalogs, err := openPersonalizedDirectory(root, "Catalog", store.EffectiveUserID)
+	directory, err := store.channel.Directory()
+	if err != nil {
+		return PersonalizedCatalogReference{}, err
+	}
+	catalogs, err := openPersonalizedDirectory(root, directory, store.EffectiveUserID)
 	if err != nil {
 		return PersonalizedCatalogReference{}, err
 	}
@@ -1387,7 +1395,7 @@ func (session *PersonalizedDeveloperSupportSession) Execute(rawUDID string, conn
 		validated.assetContentManifestSHA256,
 	)
 	if err != nil {
-		return nil, err
+		return nil, errImageIntegrity
 	}
 	mounter, err := session.OpenMounter(rawUDID, deadline)
 	if err != nil {
@@ -1434,12 +1442,12 @@ func (session *PersonalizedDeveloperSupportSession) Execute(rawUDID string, conn
 		if !ok {
 			withAsset, assetErr := session.Store.OpenAsset(reference, PersonalizedMountRoles)
 			if assetErr != nil {
-				return nil, assetErr
+				return nil, errImageIntegrity
 			}
 			imageSHA384, hashErr := withAsset.SHA384Role(PersonalizedImage)
 			if hashErr != nil {
 				_ = withAsset.Close()
-				return nil, hashErr
+				return nil, errImageIntegrity
 			}
 			reusable, queryErr := mounter.QueryReusableManifest(imageSHA384)
 			_ = withAsset.Close()
@@ -1454,18 +1462,20 @@ func (session *PersonalizedDeveloperSupportSession) Execute(rawUDID string, conn
 		}
 		asset, err := session.Store.OpenAsset(reference, PersonalizedMountRoles)
 		if err != nil {
-			return nil, err
+			return nil, errImageIntegrity
 		}
 		trustCache, err := asset.ReadRole(PersonalizedTrustCache, TrustCacheMaximum)
-		if err == nil {
-			image, imageErr := asset.OpenRole(PersonalizedImage)
-			if imageErr != nil {
-				err = imageErr
-			} else {
-				err = mounter.Upload(image, reference.Files[PersonalizedImage].Size, manifest.Bytes, deadline)
-				_ = image.Close()
-			}
+		if err != nil {
+			_ = asset.Close()
+			return nil, errImageIntegrity
 		}
+		image, err := asset.OpenRole(PersonalizedImage)
+		if err != nil {
+			_ = asset.Close()
+			return nil, errImageIntegrity
+		}
+		err = mounter.Upload(image, reference.Files[PersonalizedImage].Size, manifest.Bytes, deadline)
+		_ = image.Close()
 		if err == nil {
 			err = mounter.Mount(manifest.Bytes, trustCache)
 		}
@@ -1606,12 +1616,12 @@ func (session *PersonalizedDeveloperSupportSession) resolveManifest(payload vali
 	}
 	asset, err := session.Store.OpenAsset(reference, PersonalizedRequestTSSRoles)
 	if err != nil {
-		return CachedPersonalizedManifest{}, err
+		return CachedPersonalizedManifest{}, errImageIntegrity
 	}
 	defer asset.Close()
 	imageSHA384, err := asset.SHA384Role(PersonalizedImage)
 	if err != nil {
-		return CachedPersonalizedManifest{}, err
+		return CachedPersonalizedManifest{}, errImageIntegrity
 	}
 	reusable, err := mounter.QueryReusableManifest(imageSHA384)
 	if err != nil {
@@ -1624,15 +1634,15 @@ func (session *PersonalizedDeveloperSupportSession) resolveManifest(payload vali
 	}
 	buildBytes, err := asset.ReadRole(PersonalizedBuildManifest, BuildManifestMaximum)
 	if err != nil {
-		return CachedPersonalizedManifest{}, err
+		return CachedPersonalizedManifest{}, errImageIntegrity
 	}
 	value, err := direct.DecodePlistValue(buildBytes)
 	if err != nil {
-		return CachedPersonalizedManifest{}, personalizedError("build manifest")
+		return CachedPersonalizedManifest{}, errImageIntegrity
 	}
 	buildManifest, ok := value.(map[string]any)
 	if !ok {
-		return CachedPersonalizedManifest{}, personalizedError("build manifest")
+		return CachedPersonalizedManifest{}, errImageIntegrity
 	}
 	inputs, err := mounter.PersonalizationInputs()
 	if err != nil {

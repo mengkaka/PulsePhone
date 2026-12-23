@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"pulsephone/GoHelpers/internal/direct"
+	"pulsephone/GoHelpers/internal/imagecatalog"
 	"pulsephone/GoHelpers/internal/protocol"
 )
 
@@ -426,6 +427,11 @@ func (service *fakeRawPersonalizedMounterService) Close() error {
 }
 
 func TestPersonalizedSessionRequestTSSMountAndAlreadyMounted(t *testing.T) {
+	t.Run("release", func(t *testing.T) { exercisePersonalizedMount(t, imagecatalog.Release) })
+	t.Run("devOnly", func(t *testing.T) { exercisePersonalizedMount(t, imagecatalog.Dev) })
+}
+
+func exercisePersonalizedMount(t *testing.T, channel imagecatalog.Channel) {
 	buildManifest, err := direct.EncodePlistDocument(map[string]any{
 		"BuildIdentities": []any{map[string]any{
 			"ApBoardID": "0x1", "ApChipID": "0x2",
@@ -444,6 +450,12 @@ func TestPersonalizedSessionRequestTSSMountAndAlreadyMounted(t *testing.T) {
 	store, err := NewTrustedPersonalizedImageStore(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	store.channel = channel
+	if channel == imagecatalog.Dev {
+		if err := os.Rename(filepath.Join(root, "Catalog"), filepath.Join(root, "Catalog-dev")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// A device may reset the old mounter connection after MountImage commits.
 	// That cleanup error must not mask the committed-mount checkpoint.
