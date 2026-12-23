@@ -23,6 +23,13 @@ final class PulsePhoneSDKTests: XCTestCase {
         XCTAssertEqual(result.commitState, "committed")
         let progress = PulsePhoneProgress(phase: "connecting", fraction: 0.5)
         XCTAssertEqual(progress.fraction, 0.5)
+        let screenshot = PulsePhoneScreenshot(
+            pngData: Data([0x89, 0x50, 0x4e, 0x47]),
+            sha256: String(repeating: "a", count: 64),
+            source: "device",
+            connectionEpoch: nil
+        )
+        XCTAssertEqual(screenshot.format, "png")
     }
 
     func testElementSnapshotPublicProjectionIsStableAndBinarySafe() {
@@ -48,5 +55,6 @@ final class PulsePhoneSDKTests: XCTestCase {
         XCTAssertEqual(PulsePhoneSDKError.transportFailure.code, "transportFailure")
         XCTAssertEqual(PulsePhoneSDKError.protocolViolation.code, "protocolViolation")
         XCTAssertEqual(PulsePhoneSDKError.cancelled(commandID: "element.snapshot").code, "cancelled")
+        XCTAssertEqual(PulsePhoneError.invalidAppPath.code, "invalidAppPath")
     }
 }

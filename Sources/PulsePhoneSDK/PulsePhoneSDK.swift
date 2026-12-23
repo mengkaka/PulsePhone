@@ -5,7 +5,7 @@ import PulsePhoneHostPaths
 import PulsePhoneSharedDefinitions
 import PulsePhoneWire
 
-public enum PulsePhoneSDKError: Error, Equatable, Sendable, CustomStringConvertible {
+public enum PulsePhoneError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidAppPath
     case appNotFound(String)
     case incompatibleApp(identifier: String?, version: String?)
@@ -69,6 +69,9 @@ public enum PulsePhoneSDKError: Error, Equatable, Sendable, CustomStringConverti
         }
     }
 }
+
+/// Compatibility alias retained for consumers of the initial SDK preview.
+public typealias PulsePhoneSDKError = PulsePhoneError
 
 public struct PulsePhoneAppIdentity: Codable, Equatable, Sendable {
     public let bundlePath: String
@@ -162,12 +165,20 @@ public struct PulsePhoneElementSnapshot: Sendable, Equatable {
 
 public struct PulsePhoneScreenshot: Sendable, Equatable {
     public let pngData: Data
+    public let format: String
     public let sha256: String
     public let source: String
     public let connectionEpoch: UInt64?
 
-    public init(pngData: Data, sha256: String, source: String, connectionEpoch: UInt64?) {
+    public init(
+        pngData: Data,
+        sha256: String,
+        source: String,
+        connectionEpoch: UInt64?,
+        format: String = "png"
+    ) {
         self.pngData = pngData
+        self.format = format
         self.sha256 = sha256
         self.source = source
         self.connectionEpoch = connectionEpoch
@@ -564,7 +575,7 @@ public struct PulsePhoneDevice: Sendable {
                 requestID: CanonicalUUID(value: UUID())
             )
             guard let artifact = response.artifact else { throw PulsePhoneSDKError.operationFailed(code: response.result["error"]?.objectValue?["code"]?.stringValue ?? "missingArtifact", message: nil) }
-            return PulsePhoneScreenshot(pngData: Data(artifact.bytes), sha256: StableBytes.sha256Hex(artifact.bytes), source: "device", connectionEpoch: nil)
+            return PulsePhoneScreenshot(pngData: Data(artifact.bytes), sha256: StableBytes.sha256Hex(artifact.bytes), source: "device", connectionEpoch: nil, format: "png")
         } catch { throw PulsePhone.map(error) }
     }
 
@@ -622,7 +633,11 @@ public struct PulsePhoneDevice: Sendable {
             let code = value["error"]?.objectValue?["code"]?.stringValue ?? "runtimeFailed"
             throw PulsePhoneSDKError.operationFailed(code: code, message: nil)
         }
-        return PulsePhoneOperationResult(commandID: commandID, commitState: value["commitState"]?.stringValue ?? "committed")
+        return PulsePhoneOperationResult(
+            commandID: commandID,
+            disposition: value["disposition"]?.stringValue ?? "acknowledged",
+            commitState: value["commitState"]?.stringValue ?? "committed"
+        )
     }
 
     private static func canonicalJSONData(_ object: RepositoryJSONObject) throws -> Data {
@@ -862,7 +877,11 @@ public final class PulsePhoneSession: @unchecked Sendable {
                 let code = response["error"]?.objectValue?["code"]?.stringValue ?? "runtimeFailed"
                 throw PulsePhoneSDKError.operationFailed(code: code, message: nil)
             }
-            return PulsePhoneOperationResult(commandID: commandID, commitState: response["commitState"]?.stringValue ?? "committed")
+            return PulsePhoneOperationResult(
+                commandID: commandID,
+                disposition: response["disposition"]?.stringValue ?? "acknowledged",
+                commitState: response["commitState"]?.stringValue ?? "committed"
+            )
         } catch { throw PulsePhone.map(error) }
     }
 
