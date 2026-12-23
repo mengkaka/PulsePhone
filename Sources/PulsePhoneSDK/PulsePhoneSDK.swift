@@ -347,7 +347,18 @@ public struct PulsePhoneDevice: Sendable {
     public func screenshot() async throws -> PulsePhoneScreenshot {
         try Task.checkCancellation()
         do {
-            let response = try client.requestScreenshot(canonicalUDID: canonicalUDID, body: try object([("canonicalUDID", .string(canonicalUDID.rawValue))]), activation: .ensureRunning, requestID: CanonicalUUID(value: UUID()))
+            let actionID = CanonicalUUID(value: UUID())
+            let response = try client.requestScreenshot(
+                canonicalUDID: canonicalUDID,
+                body: try object([
+                    ("actionID", .string(actionID.canonicalString)),
+                    ("canonicalUDID", .string(canonicalUDID.rawValue)),
+                    ("commandID", .string("screenshot.cli")),
+                    ("normalizedArguments", .object(try object([]))),
+                ]),
+                activation: .ensureRunning,
+                requestID: CanonicalUUID(value: UUID())
+            )
             guard let artifact = response.artifact else { throw PulsePhoneSDKError.operationFailed(code: response.result["error"]?.objectValue?["code"]?.stringValue ?? "missingArtifact", message: nil) }
             return PulsePhoneScreenshot(pngData: Data(artifact.bytes), sha256: StableBytes.sha256Hex(artifact.bytes), source: "device", connectionEpoch: nil)
         } catch { throw PulsePhone.map(error) }
@@ -383,5 +394,122 @@ public struct PulsePhoneDevice: Sendable {
 
     private func object(_ members: [(String, RepositoryJSONValue)]) throws -> RepositoryJSONObject {
         try RepositoryJSONObject(members: members.map { RepositoryJSONMember(key: $0.0, value: $0.1) })
+    }
+}
+
+/// Product-only SPI used by the bundled CLI and GUI adapters. It centralizes
+/// app binding and Runtime client construction without making Runtime/Wire
+/// types part of the supported public SDK surface.
+@_spi(PulsePhoneProduct)
+public enum PulsePhoneSDKProductBridge {
+    public static func currentAppPath() throws -> CanonicalAppPath {
+        try CanonicalAppPath.resolveCurrentExecutable()
+    }
+
+    public static func runtimeClient(role: RuntimeClientRole) throws -> RuntimeClient {
+        let appPath = try currentAppPath()
+        return try RuntimeClient.forInstalledApp(
+            at: appPath,
+            role: role,
+            clientBuildID: "pulsephone.product.v1"
+        )
+    }
+
+    public static func request(
+        role: RuntimeClientRole,
+        operation: RuntimeOperationID,
+        target: CanonicalUDID,
+        body: RepositoryJSONObject,
+        activation: RuntimeClientActivation,
+        requestID: CanonicalUUID,
+        timeoutSeconds: Int?,
+        onPreparationProgress: @escaping RuntimeClientPreparationProgressHandler
+    ) throws -> RepositoryJSONObject {
+        try runtimeClient(role: role).request(
+            operation: operation,
+            canonicalUDID: target,
+            body: body,
+            activation: activation,
+            requestID: requestID,
+            timeoutSeconds: timeoutSeconds,
+            onPreparationProgress: onPreparationProgress
+        ).result
+    }
+
+    public static func requestScreenshot(
+        role: RuntimeClientRole,
+        target: CanonicalUDID,
+        body: RepositoryJSONObject,
+        activation: RuntimeClientActivation,
+        requestID: CanonicalUUID,
+        timeoutSeconds: Int,
+        onPreparationProgress: @escaping RuntimeClientPreparationProgressHandler
+    ) throws -> RuntimeClientScreenshotResponse {
+        try runtimeClient(role: role).requestScreenshot(
+            canonicalUDID: target,
+            body: body,
+            activation: activation,
+            requestID: requestID,
+            timeoutSeconds: timeoutSeconds,
+            onPreparationProgress: onPreparationProgress
+        )
+    }
+
+    public static func requestElementSnapshot(
+        role: RuntimeClientRole,
+        target: CanonicalUDID,
+        body: RepositoryJSONObject,
+        activation: RuntimeClientActivation,
+        requestID: CanonicalUUID,
+        expectsAnnotation: Bool,
+        interruption: RuntimeClientElementSnapshotInterruption,
+        timeoutSeconds: Int,
+        onPreparationProgress: @escaping RuntimeClientPreparationProgressHandler
+    ) throws -> RuntimeClientElementSnapshotResponse {
+        try runtimeClient(role: role).requestElementSnapshot(
+            canonicalUDID: target,
+            body: body,
+            activation: activation,
+            requestID: requestID,
+            expectsAnnotation: expectsAnnotation,
+            interruption: interruption,
+            timeoutSeconds: timeoutSeconds,
+            onPreparationProgress: onPreparationProgress
+        )
+    }
+
+    public static func openLiveSession(
+        role: RuntimeClientRole,
+        target: CanonicalUDID,
+        activation: RuntimeClientActivation
+    ) throws -> ProductionRuntimeLiveSession {
+        try runtimeClient(role: role).openLiveSession(
+            canonicalUDID: target,
+            activation: activation
+        )
+    }
+
+    public static func localDeviceQueries() throws -> LocalDeviceQueries {
+        let appPath = try currentAppPath()
+        let helper = BundledHelperExecutableSet(resourcesURL: appPath.resourcesURL).directExecutableURL
+        guard PulsePhone.isExecutableRegularFile(helper) else {
+            throw PulsePhoneSDKError.missingDirectHelper
+        }
+        return LocalDeviceQueries(
+            discovery: USBDeviceDiscovery(
+                factsProvider: LocalDeviceFactsProbe(executablePath: helper.path)
+            )
+        )
+    }
+
+    public static func localDeviceDiscovery() throws -> USBDeviceDiscovery {
+        let appPath = try currentAppPath()
+        let helper = BundledHelperExecutableSet(resourcesURL: appPath.resourcesURL).directExecutableURL
+        guard PulsePhone.isExecutableRegularFile(helper) else {
+            throw PulsePhoneSDKError.missingDirectHelper
+        }
+        return USBDeviceDiscovery(
+            factsProvider: LocalDeviceFactsProbe(executablePath: helper.path)
+        )
     }
 }

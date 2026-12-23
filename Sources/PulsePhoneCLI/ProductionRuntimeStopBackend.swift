@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import PulsePhoneClientCore
+@_spi(PulsePhoneProduct) import PulsePhoneSDK
 import PulsePhoneHostPaths
 import PulsePhoneRuntimeKernel
 import PulsePhoneSharedDefinitions
@@ -42,9 +43,9 @@ public final class ProductionRuntimeStopBackend: RuntimeStopBackend,
     }
 
     public static func bundled() throws -> ProductionRuntimeStopBackend {
-        let appPath = try CanonicalAppPath.resolveCurrentExecutable()
+        let appPath = try PulsePhoneSDKProductBridge.currentAppPath()
         return ProductionRuntimeStopBackend(
-            runtimeClient: try RuntimeClient.bundled(role: .cli),
+            runtimeClient: try PulsePhoneSDKProductBridge.runtimeClient(role: .cli),
             runtimeExecutablePath: appPath.bundlePath
                 + "/Contents/Helpers/PulsePhoneRuntime"
         )

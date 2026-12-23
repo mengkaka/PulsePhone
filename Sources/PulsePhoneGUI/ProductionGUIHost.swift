@@ -5,6 +5,7 @@ import Dispatch
 import Foundation
 import OSLog
 import PulsePhoneClientCore
+@_spi(PulsePhoneProduct) import PulsePhoneSDK
 import PulsePhoneHostPaths
 import PulsePhoneMedia
 import PulsePhoneRuntimeState
@@ -244,8 +245,9 @@ public final class ProductionGUIHostWindowController:
         )
         self.screenshotSavePresenter = Self.presentScreenshotSave
         self.runtimeSessionFactory = { target in
-            try RuntimeClient.bundled(role: .gui).openLiveSession(
-                canonicalUDID: target,
+            try PulsePhoneSDKProductBridge.openLiveSession(
+                role: .gui,
+                target: target,
                 activation: .ensureRunning
             )
         }
@@ -4060,15 +4062,12 @@ public final class ProductionGUIHostWindowController:
     private static func productionSourceTargetSnapshot(
         _ target: CanonicalUDID
     ) throws -> ProductionLiveSourceTargetSnapshot {
-        guard let resources = Bundle.main.resourceURL else {
+        let discovery: USBDeviceDiscovery
+        do {
+            discovery = try PulsePhoneSDKProductBridge.localDeviceDiscovery()
+        } catch {
             throw LocalDeviceFactsProbeError.invalidExecutable
         }
-        let helper = BundledHelperExecutableSet(
-            resourcesURL: resources
-        ).directExecutableURL
-        let discovery = USBDeviceDiscovery(
-            factsProvider: LocalDeviceFactsProbe(executablePath: helper.path)
-        )
         let snapshot = try discovery.discover()
         guard let selected = snapshot.device(for: target) else {
             throw LocalDeviceQueryError.deviceNotFound(target)

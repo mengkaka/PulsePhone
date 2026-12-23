@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import PulsePhoneClientCore
+@_spi(PulsePhoneProduct) import PulsePhoneSDK
 import PulsePhoneMedia
 import PulsePhoneSharedDefinitions
 
@@ -123,8 +124,9 @@ struct ProductionGUIScreenshotDeviceBackend: GUIScreenshotDeviceBackend {
         childActionID: CanonicalUUID,
         canonicalUDID: CanonicalUDID
     ) throws -> GUIScreenshotPNGArtifact {
-        let response = try RuntimeClient.bundled(role: .gui).requestScreenshot(
-            canonicalUDID: canonicalUDID,
+        let response = try PulsePhoneSDKProductBridge.requestScreenshot(
+            role: .gui,
+            target: canonicalUDID,
             body: try object([
                 ("actionID", .string(childActionID.canonicalString)),
                 ("canonicalUDID", .string(canonicalUDID.rawValue)),
@@ -133,7 +135,9 @@ struct ProductionGUIScreenshotDeviceBackend: GUIScreenshotDeviceBackend {
                 ("parentActionID", .string(rootActionID.canonicalString)),
             ]),
             activation: .ensureRunning,
-            requestID: CanonicalUUID(value: UUID())
+            requestID: CanonicalUUID(value: UUID()),
+            timeoutSeconds: RuntimeClient.requestTimeoutSeconds,
+            onPreparationProgress: { _ in }
         )
         guard response.result["outcome"]?.stringValue == "succeeded" else {
             throw ProductionGUIScreenshotDeviceError.terminal(

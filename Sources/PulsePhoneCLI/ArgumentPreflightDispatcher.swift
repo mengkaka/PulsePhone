@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import PulsePhoneClientCore
+@_spi(PulsePhoneProduct) import PulsePhoneSDK
 import PulsePhoneCommandPlanner
 import PulsePhoneDeveloperImageAssets
 import PulsePhoneElement
@@ -187,17 +188,7 @@ public struct PulsePhoneCLIProcess: Sendable {
                 ProductionAgentSkillManager()
             },
             makeQueries: {
-                let appPath = try CanonicalAppPath.resolveCurrentExecutable()
-                let helper = BundledHelperExecutableSet(
-                    resourcesURL: appPath.resourcesURL
-                ).directExecutableURL
-                return LocalDeviceQueries(
-                    discovery: USBDeviceDiscovery(
-                        factsProvider: LocalDeviceFactsProbe(
-                            executablePath: helper.path
-                        )
-                    )
-                )
+                try PulsePhoneSDKProductBridge.localDeviceQueries()
             },
             makeActionLogMaintenance: {
                 do {
@@ -214,15 +205,16 @@ public struct PulsePhoneCLIProcess: Sendable {
                     && body["mode"]?.stringValue == "waitForTerminal"
                     ? nil
                     : commandTimeout
-                return try RuntimeClient.bundled(role: .cli).request(
+                return try PulsePhoneSDKProductBridge.request(
+                    role: .cli,
                     operation: operation,
-                    canonicalUDID: target,
+                    target: target,
                     body: body,
                     activation: activation,
                     requestID: requestID,
                     timeoutSeconds: timeout,
                     onPreparationProgress: preparationProgressOutput
-                ).result
+                )
             },
             runtimeStop: { target, outputMode in
                 try RuntimeStopCommand(
@@ -239,8 +231,9 @@ public struct PulsePhoneCLIProcess: Sendable {
                     interruption: interruption
                 )
                 defer { signalMonitor.stop() }
-                return try RuntimeClient.bundled(role: .cli).requestElementSnapshot(
-                    canonicalUDID: target,
+                return try PulsePhoneSDKProductBridge.requestElementSnapshot(
+                    role: .cli,
+                    target: target,
                     body: try Self.makeObject([
                         ("actionID", .string(actionID.canonicalString)),
                         ("canonicalUDID", .string(target.rawValue)),
@@ -262,8 +255,9 @@ public struct PulsePhoneCLIProcess: Sendable {
                 )
             },
             screenshotRequest: { requestID, actionID, target, outputPath in
-                let response = try RuntimeClient.bundled(role: .cli).requestScreenshot(
-                    canonicalUDID: target,
+                let response = try PulsePhoneSDKProductBridge.requestScreenshot(
+                    role: .cli,
+                    target: target,
                     body: try Self.makeObject([
                         ("actionID", .string(actionID.canonicalString)),
                         ("canonicalUDID", .string(target.rawValue)),

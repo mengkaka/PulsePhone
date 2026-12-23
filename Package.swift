@@ -27,6 +27,7 @@ let package = Package(
         .executableTarget(
             name: "PulsePhoneExecutable",
             dependencies: [
+                "PulsePhoneSDK",
                 "PulsePhoneCLI",
                 "PulsePhoneGUI",
                 "PulsePhoneClientCore",
@@ -36,6 +37,7 @@ let package = Package(
         .target(
             name: "PulsePhoneCLI",
             dependencies: [
+                "PulsePhoneSDK",
                 "PulsePhoneClientCore",
                 "PulsePhoneDeveloperImageAssets",
                 "PulsePhoneElement",
@@ -46,6 +48,7 @@ let package = Package(
         .target(
             name: "PulsePhoneGUI",
             dependencies: [
+                "PulsePhoneSDK",
                 "PulsePhoneClientCore",
                 "PulsePhoneBackendAdapters",
                 "PulsePhoneCommandPlanner",

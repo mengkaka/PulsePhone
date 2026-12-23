@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import PulsePhoneBackendAdapters
 import PulsePhoneClientCore
+@_spi(PulsePhoneProduct) import PulsePhoneSDK
 import PulsePhoneHostPaths
 import PulsePhoneRuntimeState
 import PulsePhoneSharedDefinitions
@@ -185,7 +186,6 @@ final class ProductionPerformanceTelemetrySession: @unchecked Sendable {
         requiredReconnectCount: Int
     ) -> ProductionPerformanceTelemetrySession {
         guard Bundle.main.bundleURL.pathExtension == "app",
-              let resources = Bundle.main.resourceURL,
               let provider = try? ProductionRuntimeProcessSetProvider(target: target)
         else {
             return ProductionPerformanceTelemetrySession(
@@ -196,12 +196,18 @@ final class ProductionPerformanceTelemetrySession: @unchecked Sendable {
                 runtimeCleanup: nil
             )
         }
-        let helper = BundledHelperExecutableSet(
-            resourcesURL: resources
-        ).directExecutableURL
-        let discovery = USBDeviceDiscovery(
-            factsProvider: LocalDeviceFactsProbe(executablePath: helper.path)
-        )
+        let discovery: USBDeviceDiscovery
+        do {
+            discovery = try PulsePhoneSDKProductBridge.localDeviceDiscovery()
+        } catch {
+            return ProductionPerformanceTelemetrySession(
+                requiredReconnectCount: requiredReconnectCount,
+                pointerBuffer: ProductionPerformanceTelemetryHub.pointerBuffer,
+                processSnapshotProvider: nil,
+                devicePresenceProvider: nil,
+                runtimeCleanup: nil
+            )
+        }
         return ProductionPerformanceTelemetrySession(
             requiredReconnectCount: requiredReconnectCount,
             pointerBuffer: ProductionPerformanceTelemetryHub.pointerBuffer,
@@ -638,7 +644,7 @@ private final class ProductionRuntimeProcessSetProvider: @unchecked Sendable {
 
     init(target: CanonicalUDID) throws {
         appPath = try CanonicalAppPath.resolveCurrentExecutable()
-        client = try RuntimeClient.bundled(role: .gui)
+        client = try PulsePhoneSDKProductBridge.runtimeClient(role: .gui)
         hostPaths = try POSIXHostPathSystem().makeHostPathLayout()
         self.target = target
     }

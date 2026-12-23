@@ -3,6 +3,7 @@ import Foundation
 import PulsePhoneAvailability
 import PulsePhoneCLI
 import PulsePhoneClientCore
+@_spi(PulsePhoneProduct) import PulsePhoneSDK
 import PulsePhoneCommandCatalog
 import PulsePhoneCommandPlanner
 import PulsePhoneDeveloperSupportDefinitions
@@ -38,7 +39,7 @@ let terminal = PulsePhoneCLIProcess.bundled(preparationProgressOutput: { progres
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }) {
     canonicalUDID, requestID, selectSource in
-    let canonicalAppPath = try CanonicalAppPath.resolveCurrentExecutable()
+    let canonicalAppPath = try PulsePhoneSDKProductBridge.currentAppPath()
     let hostPaths = try POSIXHostPathSystem().makeHostPathLayout()
     let launcher = try LiveLauncher(
         canonicalAppPath: canonicalAppPath,
