@@ -20,6 +20,7 @@ let package = Package(
     products: [
         .executable(name: "PulsePhone", targets: ["PulsePhoneExecutable"]),
         .executable(name: "PulsePhoneRuntime", targets: ["PulsePhoneRuntimeExecutable"]),
+        .library(name: "PulsePhoneSDK", targets: ["PulsePhoneSDK"]),
     ],
     dependencies: [],
     targets: [
@@ -55,6 +56,16 @@ let package = Package(
                 "PulsePhoneSharedDefinitions",
                 "PulsePhoneCommandCatalog",
                 "PulsePhoneAvailability",
+                "PulsePhoneWire",
+            ]
+        ),
+        .target(
+            name: "PulsePhoneSDK",
+            dependencies: [
+                "PulsePhoneClientCore",
+                "PulsePhoneCommandPlanner",
+                "PulsePhoneHostPaths",
+                "PulsePhoneSharedDefinitions",
                 "PulsePhoneWire",
             ]
         ),
@@ -186,6 +197,11 @@ let package = Package(
                 "PulsePhoneSharedDefinitions",
                 "PulsePhoneHostPaths",
             ]
+        ),
+        .testTarget(
+            name: "PulsePhoneSDKTests",
+            dependencies: ["PulsePhoneSDK"],
+            path: "Tests/Unit/SDKTests"
         ),
         .testTarget(
             name: "PulsePhoneSharedDefinitionsTests",

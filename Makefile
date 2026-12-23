@@ -2,6 +2,8 @@ SHELL = /bin/sh
 
 EXPECTED_TARGET_RECORDS = \
 	PulsePhoneAppleRegionBridge\|library\|Sources/PulsePhoneAppleRegionBridge\| \
+	PulsePhoneSDK\|library\|Sources/PulsePhoneSDK\|PulsePhoneClientCore,PulsePhoneCommandPlanner,PulsePhoneHostPaths,PulsePhoneSharedDefinitions,PulsePhoneWire \
+	PulsePhoneSDKTests\|test\|Tests/Unit/SDKTests\|PulsePhoneSDK \
 	PulsePhoneAvailability\|library\|Sources/PulsePhoneAvailability\|PulsePhoneCommandCatalog,PulsePhoneCommandPlanner,PulsePhoneDeveloperSupportDefinitions,PulsePhoneSharedDefinitions \
 	PulsePhoneArtifactFDTests\|test\|Tests/Integration/ArtifactFDTests\|PulsePhoneHostPaths,PulsePhoneRuntimeKernel,PulsePhoneSharedDefinitions \
 	PulsePhoneBackendAdapters\|library\|Sources/PulsePhoneBackendAdapters\|PulsePhoneAvailability,PulsePhoneCommandCatalog,PulsePhoneCommandPlanner,PulsePhoneDeveloperImageAssets,PulsePhoneDeveloperSupportDefinitions,PulsePhoneHostPaths,PulsePhoneLogging,PulsePhoneRuntimeKernel,PulsePhoneRuntimeState,PulsePhoneSharedDefinitions,PulsePhoneWire \
@@ -178,7 +180,7 @@ verify-structure:
 	test "$$('/usr/bin/plutil' -extract platforms raw -o - "$$description")" = '1'; \
 	test "$$('/usr/bin/plutil' -extract platforms.0.name raw -o - "$$description")" = 'macos'; \
 	test "$$('/usr/bin/plutil' -extract platforms.0.version raw -o - "$$description")" = '14.0'; \
-	test "$$('/usr/bin/plutil' -extract products raw -o - "$$description")" = '2'; \
+	test "$$('/usr/bin/plutil' -extract products raw -o - "$$description")" = '3'; \
 	{ \
 		count="$$('/usr/bin/plutil' -extract products raw -o - "$$description")"; \
 		i=0; \
@@ -189,7 +191,7 @@ verify-structure:
 			i=$$((i + 1)); \
 		done; \
 	} | /usr/bin/sort >"$$root/actual-products"; \
-	/usr/bin/printf '%s\n' 'PulsePhoneRuntime|PulsePhoneRuntimeExecutable' 'PulsePhone|PulsePhoneExecutable' | /usr/bin/sort >"$$root/expected-products"; \
+	/usr/bin/printf '%s\n' 'PulsePhoneRuntime|PulsePhoneRuntimeExecutable' 'PulsePhone|PulsePhoneExecutable' 'PulsePhoneSDK|PulsePhoneSDK' | /usr/bin/sort >"$$root/expected-products"; \
 	/usr/bin/diff -u "$$root/expected-products" "$$root/actual-products"; \
 	{ \
 		count="$$('/usr/bin/plutil' -extract targets raw -o - "$$description")"; \

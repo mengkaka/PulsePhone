@@ -343,8 +343,20 @@ public struct RuntimeClient: Sendable {
 
     public static func bundled(role: RuntimeClientRole) throws -> Self {
         let appPath = try CanonicalAppPath.resolveCurrentExecutable()
-        return RuntimeClient(
+        return try forInstalledApp(at: appPath, role: role)
+    }
+
+    /// Creates a client bound to an explicitly selected PulsePhone.app bundle.
+    /// The caller may be outside the product bundle; the path is still carried
+    /// through the existing canonical Runtime bootstrap and handshake checks.
+    public static func forInstalledApp(
+        at appPath: CanonicalAppPath,
+        role: RuntimeClientRole,
+        clientBuildID: String = "pulsephone.client.v1"
+    ) throws -> Self {
+        RuntimeClient(
             canonicalAppPath: appPath,
+            clientBuildID: clientBuildID,
             compatibility: try ProductionRuntimeContractIdentity.load(
                 resourcesURL: appPath.resourcesURL
             ),
