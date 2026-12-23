@@ -67,9 +67,10 @@
 | `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 0.2.4生产包已全局交付，完整Gate与iOS26入口通过；iOS18离线补验见DV-018 |
 | `OBS-042` | Lock的500ms Power按压被识别为长按，触发Siri或无锁屏效果 | Medium | `investigating` | 0.2.4全局Lock在iOS26熄屏/锁屏页通过；iOS18离线补验见DV-018 |
 | `OBS-043` | dev Catalog 未绑定到镜像 Helper，校验失败误报服务不可用 | High | `resolved` | 2026-12-23 双 Helper 通道隔离已修复，owner 接受现有验证并免除额外真机复验 |
-| `OBS-044` | 同一 Live 会话展开后仍沿用外屏比例 | High | `investigating` | 2026-12-23，稳定跨屏格式切换及输入隔离 |
-| `OBS-045` | 内屏视频与交互几何不一致，触控无法就绪 | High | `investigating` | 2026-12-23，核对 CoreDevice 内建显示清单和活动屏语义 |
-| `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `investigating` | 2026-12-23，分 provider 验证当前屏的捕获路径 |
+| `OBS-044` | 同一 Live 会话展开后仍沿用外屏比例 | High | `investigating` | 2026-12-23，同一 Live 双向换屏通过，换屏中手势取消待验 |
+| `OBS-045` | 内屏几何就绪后远程点击仍无效 | High | `investigating` | 2026-12-23，内屏失败→外屏成功→内屏失败；待隔离面板和方向 |
+| `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `investigating` | 2026-12-23，双向捕获通过；外屏 Live 关闭与一次超时待复核 |
+| `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `open` | 2026-12-23，保留用户拖动后的位置，独立于 Duo 触控 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1682,16 +1683,25 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 复现：正式 0.2.4 (2) `ecba544`，Duo iOS 27.3 (24C69)，外屏 1398×2034 → 展开，sourceEpoch 4 持续收帧，无新 presentation，竖窗上下黑边。重新连接及新建 Live 均采得 2034×1432，画布 533×375 pt。两种 shape 差 0.016716，高于现有 0.015；不能把面板原生尺寸当成视频尺寸。
 - 计划与关闭：保留异常裁切保护；验证稳定换屏双向提交、过渡期取消输入、普通旋转与短暂异常回归、打包后真机不重开窗口往返。合同 `fe97781`；依赖 `e38c63d` 的活动屏查询。
 - 2026-12-23：首帧阻断坐标并取消旧流，三帧同尺寸后复用 capture activation，按新几何、候选 token、视频绑定和连接复核；最多额外重试两次，不改 0.015 或普通旋转计时。`build/duo-video-final.log` 99 项通过，含内外屏双向、裁切、错 epoch、方向冲突、过期回执及停止。实现 `2b4c2f2`；`9b02a38` 补测先到几何/先到视频时的窗口比例和输入收敛，均通过（`build/duo-extra.log`）。
-- OBS-044～046 共同验证，2026-12-23：`2b4c2f2` 干净工作树 `make check` 通过（Go、Swift 主轮 1108 通过/5 跳过、生成物及合同；`build/duo-check.log`）。独立打包与检查使用相同 `build/package-app-cold`，并发导致独立打包失败；只取检查自行生成的本地开发包 0.2.4 (4)，appBundleContentHash `df104b14a9f3c2289ba52bad9e76cfe319f770516bd4c66fa94dbd92a98c954a`。该包深度签名校验、44 项入口和另行启用的 packaged Runtime health 通过（`build/duo-matrix-final.log`、`build/duo-health-final.log`）。非真机交互验收。下一步：经用户同意切换到候选后，同一 Live 会话实测展开→折叠→展开。
+- OBS-044～046 共同验证，2026-12-23：`2b4c2f2` 干净工作树 `make check` 通过（Go、Swift 主轮 1108 通过/5 跳过、生成物及合同；`build/duo-check.log`）。独立打包与检查使用相同 `build/package-app-cold`，并发导致独立打包失败；只取检查自行生成的本地开发包 0.2.4 (4)，appBundleContentHash `df104b14a9f3c2289ba52bad9e76cfe319f770516bd4c66fa94dbd92a98c954a`。该包深度签名校验、44 项入口和另行启用的 packaged Runtime health 通过（`build/duo-matrix-final.log`、`build/duo-health-final.log`）。上述检查不含真机交互。
+- 2026-12-23 同一开发包、同一窗口，Duo 27.3 (24C69)：`sourceEpoch=3`、`connectionEpoch=1` 不变。内屏 2034×1432 → 外屏 1398×2034（formatRevision 51）→ 内屏 2034×1432（52），geometryRevision 54→55；后续内屏方向切换后回到 2034×1432（54/57）。用户确认双向自动适配，无重开、黑屏、冻结或拉伸。窗口位置另见 OBS-047。下一步：待 OBS-045 恢复可用触控，再验证跨屏中断手势不误投。
 
-## OBS-045：内屏视频与交互几何不一致
+## OBS-045：内屏几何就绪后远程点击仍无效
 
 - 状态：`investigating`，High，2026-12-23。合同：PRD §8.4、TRD 01 §7.3、06 §27.1.4。
 - 同 OBS-044 设备。连接 epoch 2/3/4，独立查询成功仍报告 1398×2034 portrait，展开后 Live 为横向，持续 `Controls awaiting geometry`；非单纯旧缓存。现有 helper 仅认唯一内建 primary。
-- 计划与关闭：核实活动显示、方向和 HID 目标；歧义不猜，验证折叠和展开时的 GUI/CLI 准确落点、换屏旧输入失效及普通单屏回归。2026-12-23 只读 Helper 真机探针：外屏 primary=true/active=false，内屏 primary=false/active=true，rot90，nativeSize 1878×2670。`fe97781` 后按唯一活动内建屏取几何，Helper 真机已返回 landscapeRight 2670×1878；歧义/外接屏/单屏回归通过。实现 `e38c63d`、`2b4c2f2`。`9b02a38` 已验证仅在交互几何和视频一致后才启用坐标，不能据此断言 HID 命中内屏。下一步：确认安全测试页面后，用上述打包版验证两个面板的落点。
+- 计划与关闭：核实活动显示、方向和 HID 目标；歧义不猜，验证折叠和展开时的 GUI/CLI 准确落点、换屏旧输入失效及普通单屏回归。2026-12-23 只读 Helper 真机探针：外屏 primary=true/active=false，内屏 primary=false/active=true，rot90，nativeSize 1878×2670。`fe97781` 后按唯一活动内建屏取几何，Helper 真机已返回 landscapeRight 2670×1878；歧义/外接屏/单屏回归通过。实现 `e38c63d`、`2b4c2f2`。`9b02a38` 已验证仅在交互几何和视频一致后才启用坐标，不能据此断言 HID 命中内屏。
+- 2026-12-23 同 OBS-044 开发包。计算器内屏 Live 点 7 无效，真机手点 8 可见；外屏 CLI 点 9、3，Live 点 7、5、1，真机显示 893,751。再展开后，活动内屏 `landscapeRight` 2670×1878，重新识别数字 7，CLI acknowledged、Live 记录 p0/p1，均无输入。两次点击前后 PNG SHA-256 均为 `3008c538bed6bff1def0206bd9d7640eb1d5be46b7718654ce2958363e287f75`。普通点击使用 Universal HID，不能从边缘手势的 Indigo target 推断原因。单次 `rotate --direction left` 回报 landscapeLeft，但实际仍 landscapeRight（visibleOrientationConfirmed=false）。下一步：保持展开，物理转到竖屏，用新坐标对照 CLI/Live，区分方向和面板因素。
 
 ## OBS-046：展开时截图全黑且 Element 返回空结果
 
 - 状态：`investigating`，High，2026-12-23。合同：PRD screenshot、TRD 06、09 capture。依赖 OBS-045 的显示识别。
 - 同 OBS-044 设备。Live 开关前后 `element.snapshot` 的 DVT 捕获与 CLI PNG 同哈希，2034×1398，全黑、0 元素，degraded=false。对照目视确认：CLI PNG SHA-256 `5820c1e7780c2ddc4550059584504a511637b1fd7e0d05b1e5fbdf2dd300d9e4` 黑屏，Live 窗口 `993ab77c5e514f2383c7c04a9f2e244db7815e00b1060bf7de31996e3c17cc73` 显示内屏桌面、Touch preparing。临时图已删除。
-- 计划与关闭：核实 provider 与显示选择，不以黑色像素判失败；验证 Live 开/关、内外屏真实截图与 Element 匹配，合法黑图及单屏回归。2026-12-23 只读 Helper 真机探针：DVT、CoreDevice 默认目标及 AXAudit 均全黑，显式内屏 uniqueId 返回 2853×2007 非黑 PNG（`86bdd49f7e07945cf921a9ed2fbea3aa231f32c4492957494e57d0d13dfc1617`），与内屏 bounds 一致。`fe97781` 后多内建屏使用单独 CoreDevice 计划并复核目标；`go test ./...` 通过。新 Helper 真机 `TestDisplayInventoryAndCaptureProbe` 两次通过，PNG `054937076a914260ca7ea5434603cb586e299dfa5c8749711d90112a63e1414d` 2853×2007，目视确认横向 App 资源库，临时文件已删除。实现 `e38c63d`。新工作树首次未构建 Go Helper，`make build-go` 后 RuntimeAssembly 114 项中 109 通过、5 跳过（`build/duo-runtime.log`）。`2b4c2f2` 增加捕获完成时取消检查；`9b02a38` 模拟 Helper 集成验证 Element 更新上一块屏的过期几何，单次 CoreDevice 成功且无 fallback（`build/duo-extra.log`）。下一步：用上述打包版验证 CLI/Element 在 Live 开关及内外屏切换时的结果。
+- 计划与关闭：核实 provider 与显示选择，不以黑色像素判失败；验证 Live 开/关、内外屏真实截图与 Element 匹配，合法黑图及单屏回归。2026-12-23 只读 Helper 真机探针：DVT、CoreDevice 默认目标及 AXAudit 均全黑，显式内屏 uniqueId 返回 2853×2007 非黑 PNG（`86bdd49f7e07945cf921a9ed2fbea3aa231f32c4492957494e57d0d13dfc1617`），与内屏 bounds 一致。`fe97781` 后多内建屏使用单独 CoreDevice 计划并复核目标；`go test ./...` 通过。新 Helper 真机 `TestDisplayInventoryAndCaptureProbe` 两次通过，PNG `054937076a914260ca7ea5434603cb586e299dfa5c8749711d90112a63e1414d` 2853×2007，目视确认横向 App 资源库，临时文件已删除。实现 `e38c63d`。新工作树首次未构建 Go Helper，`make build-go` 后 RuntimeAssembly 114 项中 109 通过、5 跳过（`build/duo-runtime.log`）。`2b4c2f2` 增加捕获完成时取消检查；`9b02a38` 模拟 Helper 集成验证 Element 更新上一块屏的过期几何，单次 CoreDevice 成功且无 fallback（`build/duo-extra.log`）。
+- 2026-12-23 同 OBS-044 开发包。Live 关闭，内屏桌面截图正常，首次 `element.snapshot --format both` 报 executionTimeout；重启 Runtime 后先截图再识别 6.29s、热态 5.70s、直接冷启 6.74s，均 51 元素，原超时原因未知。Live 绑定后计算器外屏 1398×2034（19 元素，3.29s），再展开 2853×2007（22 元素，3.27s），均 coreDevice、未降级，标注图和当前屏一致。再展开的截图与 Element 源哈希相同，见 OBS-045。下一步：保留当前会话至换屏验证结束，再补外屏 Live 关闭下的截图与 Element 并记录超时情况。
+
+## OBS-047：Live 窗口在旋转或换屏后跳回屏幕中央
+
+- 状态：`open`，Low，2026-12-23。关联：PRD Live 窗口几何，TRD 06 §27.1.5。不阻塞 OBS-044～046。
+- 用户复现：窗口拖到桌面左上角后展开 Duo，尺寸正确但窗口回到屏幕中央；横竖屏切换也会发生。`v0.2.4` (`ecba544`) 已存在：`ProductionGUIHost.applyWindowReservation` 使用 `windowFrame(for:window:)`，每次按 visibleFrame.midX/midY 重新居中，未区分首次放置与后续尺寸调整。
+- 下一步：先补窗口位置合同。建议仅首次居中，后续保持窗口左上角，超出当前屏幕可用区域时仅作必要平移。回归普通横竖屏、Duo 双向换屏、边界和多显示器，验证画布比例、用户调整的尺寸和全屏行为不退化。
