@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Check the actual SwiftPM graph and all adapter-side Swift sources, not just main.swift."""
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SDK = 'PulsePhoneSDK'
+ADAPTERS = {'PulsePhoneCLI', 'PulsePhoneGUI', 'PulsePhoneExecutable'}
+# An adapter may consume static definitions and local presentation helpers, never
+# an unqualified import of a layer with device-execution authority.
+STATIC = {
+    'PulsePhoneWire': {'GeneratedStandardErrorRegistry', 'GUIHostWireMessageType'},
+    'PulsePhoneBackendAdapters': {'PointerAcceptedDeliveryObserver', 'PointerAcceptedDeliveryObservation'},
+    'PulsePhoneRuntimeKernel': set(),
+    'PulsePhoneCommandPlanner': set('ArgumentNormalizationError ArgumentNormalizer NormalizedArgumentsV1 '
+                                   'NormalizedPointV1 TextKeyboardContract CompatibilityDisposition PlanningAvailability'.split()),
+    'PulsePhoneRuntimeState': set('RuntimePointerDeliveryTelemetryBuffer ObservationStreamReset RuntimeObservation '
+                                 'RuntimeAcceptedPointerDeliveryTelemetry RuntimePointerFrameKind RuntimePointerProjection'.split()),
+    'PulsePhoneClientCore': set('''AtomicOutputFile AtomicOutputFileError AtomicOutputFilePlan AtomicOutputFileSystem
+        AtomicOutputStageCosts ProductionAtomicOutputFileSystem CameraSettingsAction GUIAuthorizationState
+        LiveCloseDeadline LiveCloseStage LiveAttachment LiveDetachRequest LiveDetachResult ProductionRuntimeLiveStream
+        ProductionRuntimeCaptureReadyTransition ProductionRuntimeLiveSessionError RuntimeClientError LaunchedRuntimeGeneration
+        LocalDeviceFactsProbeError LocalDeviceQueryError DeviceListResult DeviceInfoResult DeviceStatusResult USBDiscoveredDevice
+        DiagnosticStartResult ReplayTraceStartResult RuntimeStatusAggregator RuntimeStatusCompatibilityIdentity
+        RuntimeStatusProbe RuntimeStatusTargetProjection RuntimeClientElementSnapshotInterruption
+        RuntimeClientElementSnapshotResponse ScreenshotReceivedArtifact'''.split()),
+}
+# Do not rely on `import`: SwiftPM also makes transitive modules visible.
+EXECUTION = re.compile(r'\b(?:RuntimeClient|RuntimeOperationID|RuntimeClientActivation|CommandSubmitter|CommandSubmissionIntent|'
+                       r'ProductionCommandSubmissionRuntime|RuntimeBootstrapCoordinator|ProductionRuntimeLiveSession|'
+                       r'RuntimeGenerationClassifier|USBDeviceDiscovery|LocalDeviceQueries|LocalDeviceFactsProbe|'
+                       r'HelperSupervisor|HelperProcessLauncher|RuntimeHandshakeCodec|RuntimeRequestEnvelope|'
+                       r'PulsePhoneSDKProductBridge|RuntimeWireFrameCodec|BundledHelperExecutableSet)\b|'
+                       r'\.\s*(?:commandSubmit|requestScreenshot|requestElementSnapshot|openLiveSession|requestStopIfIdle)\b')
+IMPORT = re.compile(r'\bimport\s+(?:(?:enum|struct|protocol|class|func|typealias)\s+)?(PulsePhone\w+)(?:\s*\.\s*(\w+))?')
+
+
+def check(targets, read=lambda path: (ROOT / path).read_text()):
+    seen, pending = set(), list(ADAPTERS)
+    while pending:
+        name = pending.pop()
+        if name == SDK or name in seen:
+            continue
+        seen.add(name)
+        target = targets[name]
+        dependencies = set(target.get('target_dependencies', []))
+        if name in ADAPTERS and SDK not in dependencies:
+            yield f'{name}: missing SDK dependency'
+        pending.extend(dependencies)
+        for source in target['sources']:
+            if not source.endswith('.swift'):
+                continue
+            path = Path(target['path']) / source
+            text = read(path)
+            if path == Path('Sources/PulsePhoneHostPaths/BundledHelperExecutableSet.swift'):
+                text = text.replace('public struct BundledHelperExecutableSet:', '', 1)
+            if name in ADAPTERS:
+                for module, symbol in IMPORT.findall(text):
+                    if module in STATIC and symbol not in STATIC[module]:
+                        yield f'{path}: non-presentation import {module}.{symbol}'
+                if re.search(r'\b(?:testTarget|fixture)\s*:|\.\s*request\s*\(|"normalizedArguments"', text):
+                    yield f'{path}: test injection or raw request inside adapter'
+            # Definitions/implementations themselves are below the cut. The
+            # selective imports above restrict which of those APIs can escape.
+            if name not in {'PulsePhoneClientCore', 'PulsePhoneWire', 'PulsePhoneRuntimeKernel'}:
+                for match in EXECUTION.finditer(text):
+                    yield f'{path}: SDK bypass: {match.group()}'
+
+
+def verify_routes():
+    routes = {
+        'PulsePhoneExecutable/main.swift': ['PulsePhoneCLIProcess.bundled', 'GUIHostProcessEntrypoint.run'],
+        'PulsePhoneCLI/ArgumentPreflightDispatcher.swift': ['PulsePhone.bundledCLI()', '.perform(action)',
+            '.control(', '.screenshot(.client(', '.elementSnapshot(format:', 'RuntimeStopCommand('],
+        'PulsePhoneGUI/ProductionGUIHost.swift': ['PulsePhone.bundledGUI()', '.liveSession()', 'LiveAction(toolbar:', '.openStream(', '.sendFrame('],
+        'PulsePhoneGUI/ProductionGUIHostLiveRuntime.swift': ['extension PulsePhoneSession: ProductionGUIHostRuntimeSession'],
+        'PulsePhoneGUI/ProductionGUIHostScreenshot.swift': ['.boundDevice(canonicalUDID).screenshot('],
+    }
+    for path, tokens in routes.items():
+        text = (ROOT / 'Sources' / path).read_text()
+        for token in tokens:
+            if token not in text:
+                yield f'{path}: missing production route {token}'
+    for path in (ROOT / 'Sources' / SDK).glob('**/*.swift'):
+        text = path.read_text()
+        for signature in re.findall(r'\b(?:public|package)\s+(?:static\s+)?func\s+[^{]+', text):
+            if re.search(r'\b(?:RuntimeOperationID|RuntimeClient|ProductionRuntimeLiveSession|USBDeviceDiscovery|LocalDeviceQueries)\b|\bsubmit\s*\(\s*commandID:', signature):
+                yield f'{path.name}: raw transport escaped SDK: {signature.strip()}'
+
+
+def verify_guard():
+    # Negative controls: broad imports, raw API and indirect execution.
+    graph = {name: dict(path=name, sources=['Route.swift'], target_dependencies=[SDK, 'Utility'])
+             for name in ADAPTERS}
+    graph['Utility'] = dict(path='Utility', sources=['Indirect.swift'])
+    for target, snippet in [('PulsePhoneCLI', 'import PulsePhoneClientCore'),
+                            ('PulsePhoneGUI', 'import struct PulsePhoneClientCore.RuntimeClient'),
+                            ('PulsePhoneExecutable', 'device.request(operation: op)'),
+                            ('Utility', 'let transport = ProductionCommandSubmissionRuntime()')]:
+        if not list(check(graph, lambda path: snippet if path.parent.name == target else '')):
+            yield f'{target}: negative control not detected'
+
+
+if __name__ == '__main__':
+    description = json.loads(Path(sys.argv[1]).read_text())
+    errors = list(check({t['name']: t for t in description['targets']})) + list(verify_routes()) + list(verify_guard())
+    if errors:
+        sys.exit('\n'.join(errors))
+    print('pulsephone-sdk-boundary state=passed')

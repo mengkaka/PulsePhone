@@ -9,6 +9,61 @@ import PulsePhoneWire
 import XCTest
 
 final class ArgumentPreflightDispatcherTests: XCTestCase {
+    func testSDKAndProductionDispatcherUseSameDeviceActions() async throws {
+        let target = try CanonicalUDID(canonicalString: "AAAA")
+        let cases: [(PulsePhoneAction, [String])] = [
+            (.home, ["button", "home"]),
+            (.tap(x: 0.4, y: 1), ["tap", "--x", "0.40", "--y", "1.0"]),
+            (.swipe(fromX: 0, fromY: 0, toX: 1, toY: 1, durationMilliseconds: 100),
+             ["swipe", "--from", "0,0", "--to", "1,1", "--duration", "100"]),
+            (.cursor(move: "word-left", count: 2, select: true),
+             ["text", "cursor", "--move", "word-left", "--count", "2", "--select"]),
+            (.key("a", count: 2, command: true), ["text", "key", "--key", "a", "--command", "--repeat", "2"]),
+            (.launch(bundleID: "com.example.App", environment: ["MODE": "test"]),
+             ["launch", "--bundle-id", "com.example.App", "--env", "MODE=test"]),
+        ]
+        for (action, arguments) in cases {
+            let recorder = RuntimeRequestRecorder()
+            let transport: PulsePhoneDevice.Fixture = { operation, udid, body, activation, _ in
+                XCTAssertEqual(udid, target)
+                XCTAssertEqual(body["canonicalUDID"]?.stringValue, target.rawValue)
+                XCTAssertEqual(operation, .commandSubmit)
+                XCTAssertEqual(activation, .ensureRunning)
+                recorder.record(operation: operation.rawValue, body: body)
+                return try Self.succeededRuntimeResult(value: [])
+            }
+            let cli = fixtureCLI(makeStaticSurface: Self.staticSurface,
+                makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) }, runtimeRequest: transport)
+            _ = cli.run(arguments: arguments + ["--udid", "AAAA", "--json"])
+            XCTAssertEqual(recorder.operations.count, 1, arguments[0])
+            let cliID = try XCTUnwrap(recorder.lastCommandID)
+            let normalized = try XCTUnwrap(recorder.lastNormalizedArguments)
+            let result = try await PulsePhoneDevice(testTarget: target, fixture: transport).perform(action)
+            XCTAssertEqual(recorder.operations.count, 2)
+            XCTAssertEqual(result.commandID, cliID)
+            XCTAssertEqual(recorder.lastNormalizedArguments, normalized, cliID)
+            XCTAssertEqual(result.commitState, "committed")
+        }
+    }
+
+    func testSDKValidatesBeforeTransportAndNeverReplaysUnknownOutcome() async throws {
+        let recorder = RuntimeRequestRecorder()
+        let device = PulsePhoneDevice(testTarget: try CanonicalUDID(canonicalString: "AAAA")) { op, _, body, _, _ in
+            recorder.record(operation: op.rawValue, body: body)
+            throw RuntimeClientError.closedBeforeResponse
+        }
+        for action in [PulsePhoneAction.tap(x: .nan, y: 0), .tap(x: 0, y: 1.1), .key("not-a-key"), .cursor(move: "?")] {
+            do { _ = try await device.perform(action); XCTFail("invalid action accepted") }
+            catch PulsePhoneError.operationFailed { }
+        }
+        XCTAssertTrue(recorder.operations.isEmpty)
+        do { _ = try await device.home(); XCTFail("unexpected success") }
+        catch let error as PulsePhoneError {
+            XCTAssertEqual(error, .outcomeUnknown(commandID: "button.home", commitState: "unknown"))
+        }
+        XCTAssertEqual(recorder.operations.count, 1)
+    }
+
     func testLaunchRepeatableEnvironmentReachesRuntimeWithoutEchoingValues() throws {
         let recorder = RuntimeRequestRecorder()
         let process = fixtureCLI(
@@ -90,6 +145,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testExistingProductionVariantsReachOwnedProductionRoute() throws {
+        let stops = RuntimeStopInvocationRecorder()
         let recorder = RuntimeRequestRecorder()
         let process = fixtureCLI(
             makeStaticSurface: Self.staticSurface,
@@ -116,6 +172,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
                 recorder.record(operation: operation.rawValue, body: body)
                 return try Self.failedRuntimeResult(code: "runtimeFailed")
             },
+            runtimeStop: { try stops.run(target: $0, outputMode: $1) },
             liveOpen: { target, _, _ in
                 CLILiveOpenResult(
                     disposition: "opened",
@@ -200,7 +257,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         XCTAssertTrue(recorder.operations.contains("command.submit"))
         XCTAssertTrue(recorder.operations.contains("runtime.prepareCapabilities"))
         XCTAssertTrue(recorder.operations.contains("runtime.runtimeStatus"))
-        XCTAssertTrue(recorder.operations.contains("runtime.stopIfIdle"))
+        XCTAssertEqual(stops.targets.map(\.rawValue), ["AAAA"])
     }
 
     func testDeveloperImageDiagnosticsAreReadOnlyAndUseExistingRuntimeOnly() throws {
@@ -1003,6 +1060,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
     }
 
     func testConnectedOnlyAndDisconnectedExplicitTargetsStayDisjoint() throws {
+        let stops = RuntimeStopInvocationRecorder()
         let recorder = RuntimeRequestRecorder()
         let liveRecorder = LiveOpenRecorder()
         let process = fixtureCLI(
@@ -1013,6 +1071,7 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
                 recorder.record(operation: operation.rawValue, body: body)
                 throw RuntimeClientError.socketUnavailable(errno: ENOENT)
             },
+            runtimeStop: { try stops.run(target: $0, outputMode: $1) },
             liveOpen: { target, _, _ in
                 liveRecorder.record(target)
                 return CLILiveOpenResult(
@@ -1055,8 +1114,8 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
             XCTAssertEqual(target["scope"] as? String, "device")
             XCTAssertEqual(target["udid"] as? String, "BBBB")
         }
+        XCTAssertEqual(stops.targets.map(\.rawValue), ["BBBB"])
         XCTAssertEqual(recorder.operations, [
-            "runtime.stopIfIdle",
             "runtime.stopReplayTrace",
             "runtime.stopDiagnostics",
             "runtime.clearActionLogs",

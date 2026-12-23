@@ -175,6 +175,7 @@ verify-structure:
 	allowed_markers="$$root/allowed-markers"; \
 	developer_dir="$$('/usr/bin/xcode-select' -p)"; \
 	DEVELOPER_DIR="$$developer_dir" /usr/bin/xcrun swift package describe --type json >"$$description"; \
+	/usr/bin/python3 Scripts/verify-sdk-boundary "$$description"; \
 	test "$$('/usr/bin/plutil' -extract tools_version raw -o - "$$description")" = '6.0'; \
 	test "$$('/usr/bin/plutil' -extract dependencies raw -o - "$$description")" = '0'; \
 	test "$$('/usr/bin/plutil' -extract platforms raw -o - "$$description")" = '1'; \

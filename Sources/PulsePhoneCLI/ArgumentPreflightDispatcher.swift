@@ -92,7 +92,7 @@ public struct PulsePhoneCLIProcess: Sendable {
     private let makeDeveloperImageDiagnostics: DeveloperImageDiagnosticsFactory
     private let device: DeviceFactory
     private let preparationProgressOutput: PreparationProgressOutput
-    private let productionRuntimeStop: RuntimeStop?
+    private let productionRuntimeStop: RuntimeStop
     private let elementSnapshotRequest: ElementSnapshotRequest
     private let screenshotRequest: ScreenshotRequest
     private let liveOpen: LiveOpen
@@ -143,7 +143,7 @@ public struct PulsePhoneCLIProcess: Sendable {
         },
         device: @escaping DeviceFactory = { _ in throw CLIProductionBackendError.standard(code: "runtimeFailed") },
         preparationProgressOutput: @escaping PreparationProgressOutput = { _ in },
-        runtimeStop: RuntimeStop? = nil,
+        runtimeStop: @escaping RuntimeStop,
         elementSnapshotRequest: @escaping ElementSnapshotRequest = { _, _, _, _, _ in
             throw CLIProductionBackendError.standard(code: "runtimeFailed")
         },
@@ -1057,81 +1057,41 @@ public struct PulsePhoneCLIProcess: Sendable {
         adapter: CLIOutputAdapter
     ) throws -> CLITerminalOutput {
         let target = try resolveStopTarget(parsed)
-        if let productionRuntimeStop {
-            do {
-                return try productionRuntimeStop(target, adapter.mode)
-            } catch let error as RuntimeStopCommandError {
-                let code: String
-                switch error {
-                case .runtimeBlocked:
-                    code = "controlBusy"
-                case .socketDidNotClose, .runtimeLockStillBusy:
-                    code = "timedOut"
-                case .generationBusy(.exiting):
-                    code = "runtimeStopping"
-                case .generationBusy:
-                    code = "runtimeFailed"
-                }
-                return try standardFailure(
-                    code: code,
-                    commandID: "runtime.stop",
-                    target: .device(target),
-                    adapter: adapter,
-                    message: String(describing: error)
-                )
-            } catch let error as ProductionRuntimeStopBackendError {
-                let code: String
-                switch error {
-                case .runtimeRequestFailed(let requestCode):
-                    code = requestCode
-                case .invalidState:
-                    code = "runtimeFailed"
-                }
-                return try standardFailure(
-                    code: code,
-                    commandID: "runtime.stop",
-                    target: .device(target),
-                    adapter: adapter,
-                    message: String(describing: error)
-                )
-            } catch {
-                return try backendFailure(
-                    error,
-                    commandID: "runtime.stop",
-                    target: .device(target),
-                    adapter: adapter
-                )
-            }
-        }
         do {
-            let response = try device(target).control(.stopIfIdle)
-            guard response["outcome"]?.stringValue == StandardOutcome.succeeded.rawValue
-            else {
-                return try renderRuntimeResult(
-                    response,
-                    commandID: "runtime.stop",
-                    target: .device(target),
-                    adapter: adapter
-                )
+            return try productionRuntimeStop(target, adapter.mode)
+        } catch let error as RuntimeStopCommandError {
+            let code: String
+            switch error {
+            case .runtimeBlocked:
+                code = "controlBusy"
+            case .socketDidNotClose, .runtimeLockStillBusy:
+                code = "timedOut"
+            case .generationBusy(.exiting):
+                code = "runtimeStopping"
+            case .generationBusy:
+                code = "runtimeFailed"
             }
-            return try adapter.success(
+            return try standardFailure(
+                code: code,
                 commandID: "runtime.stop",
                 target: .device(target),
-                result: RuntimeStopResult(
-                    disposition: "stopped",
-                    stoppedTargetCount: 1
-                ),
-                human: "Stopped"
+                adapter: adapter,
+                message: String(describing: error)
             )
-        } catch RuntimeClientError.socketUnavailable {
-            return try adapter.success(
+        } catch let error as ProductionRuntimeStopBackendError {
+            let code: String
+            switch error {
+            case .runtimeRequestFailed(let requestCode):
+                code = requestCode
+            case .invalidState:
+                code = "runtimeFailed"
+            }
+            return try standardFailure(
+                code: code,
                 commandID: "runtime.stop",
                 target: .device(target),
-                result: RuntimeStopResult(
-                    disposition: "alreadyStopped",
-                    stoppedTargetCount: 0
-                ),
-                human: "Already stopped"
+                adapter: adapter,
+                message: String(describing: error)
             )
         } catch {
             return try backendFailure(

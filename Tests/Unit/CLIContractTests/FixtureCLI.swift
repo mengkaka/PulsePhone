@@ -15,7 +15,7 @@ func fixtureCLI(
     makeActionLogMaintenance: @escaping PulsePhoneCLIProcess.ActionLogMaintenanceFactory = { throw CLIProductionBackendError.standard(code: "internalFailure") },
     runtimeRequest: @escaping PulsePhoneDevice.Fixture = { _, _, _, _, _ in throw CLIProductionBackendError.standard(code: "runtimeFailed") },
     preparationProgressOutput: @escaping PulsePhoneCLIProcess.PreparationProgressOutput = { _ in },
-    runtimeStop: PulsePhoneCLIProcess.RuntimeStop? = nil,
+    runtimeStop: @escaping PulsePhoneCLIProcess.RuntimeStop = { _, _ in throw CLIProductionBackendError.standard(code: "runtimeFailed") },
     elementSnapshotRequest: @escaping PulsePhoneCLIProcess.ElementSnapshotRequest = { _, _, _, _, _ in throw CLIProductionBackendError.standard(code: "runtimeFailed") },
     screenshotRequest: @escaping PulsePhoneCLIProcess.ScreenshotRequest = { _, _, _, _ in throw CLIProductionBackendError.standard(code: "runtimeFailed") },
     liveOpen: @escaping PulsePhoneCLIProcess.LiveOpen = { _, _, _ in throw CLIProductionBackendError.standard(code: "guiHostUnavailable") }
