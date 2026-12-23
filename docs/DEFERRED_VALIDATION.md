@@ -59,6 +59,7 @@ deferred -> ready -> verifying
 | `DV-016` | Element批准数据集、Apple private分发与跨主机资源矩阵 | Element release/accuracy validation | `deferred` | owner批准真实数据集和隐私流程，并提供目标macOS主机矩阵、分发决定及受控资源场景 |
 | `DV-017` | Go helper 迁移的能力与外部分发闭环 | Python-to-Go P0/P1 package closure | `deferred` | 提供受控签名IPA/profile、legacy/modern设备、personalized资产/TSS窗口、实体reconnect与外部分发环境 |
 | `DV-018` | 0.2.4全局生产包在iOS18.7.8的前台覆盖安装与Lock补验 | Exact candidate device acceptance | `deferred` | 00008101-000928EC3E38001E重新出现在USB列表且可运行ENV Probe |
+| `DV-019` | 高位ECID设备在正式包上的`device prepare` | Extended device validation | `deferred` | 提供一台`UniqueChipID`高位（无符号值不小于2^63）的iOS 17+ USB设备 |
 
 ## 4. 暂缓项
 
@@ -276,3 +277,12 @@ Default Product Delivery的上一阶段实施台账已经封存。本文所有�
 - 缺失前提：2026-10-17最终验收时，两次全局devices枚举均只返回boya iOS26.6。目标`00008101-000928EC3E38001E` / iOS18.7.8 (`22H352`)不在USB列表。未提交该设备的安装或Lock命令。证据`build/observations/foreground-install-lock-20261016/global-acceptance/devices.stdout.json`及`global-acceptance-connected/summary.json`。
 - 已有但不替代的证据：此前同设备独立IsUserInitiated `.app`/IPA前台更新和50ms Power实验通过；本生产包在boya iOS26.6全局CLI的对应三项通过。不得将它们写成本candidate在iOS18上已经验证。
 - 恢复条件/步骤：重新连接并解锁该USB iPhone，核对全局version与exact candidate；ENV Probe前台分别执行一次.app和IPA覆盖安装并用apps确认，再从前台执行button lock，确认熄屏、Home唤醒至锁屏页。保存CLI/截图/source/hash后标记verified并按结果关闭或继续对应OBS。
+
+### DV-019 高位ECID设备在正式包上的`device prepare`
+
+- 状态：`deferred`；执行事实：`notTested`，不是通过，也不是已复现的失败。来源`OBS-036`：该条于2026-12-23由owner决定关闭，原关闭标准中的packaged验证没有执行记录。
+- 合同引用：TRD 03的personalized Developer Support与mounter；`UniqueChipID`按无符号标识符解析。
+- 当前原因：原验证设备（虚拟iPhone `0000FE01-8CBDBFB959DA98F8`）已不存在。
+- 当前精确范围：用正式packaged candidate执行`PulsePhone device prepare --udid <高位ECID设备> --json`，不得因`personalization ECID`失败；若出现后续失败，记录新的typed root cause并创建或关联OBS。
+- 已有但不替代的证据：源码`a231318`的高位、正常和无效ECID Go回归通过；2026-08-25从源码编译的CoreDevice helper在该设备完成`queryMounted`与`warmGeneration`。不得写成打包版本已验证。
+- 恢复条件/步骤：提供一台高位ECID的iOS 17+ USB设备并解锁，核对`version`与exact candidate后执行上述命令，保存envelope、source与hash后标记`verified`。

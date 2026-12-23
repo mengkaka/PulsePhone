@@ -60,8 +60,8 @@
 | `OBS-033` | Element Live 帧复用拒绝首次绑定的临时几何 | High | `resolved` | revision 0 provisional 生命周期兼容、clean Gate 与 fresh packaged 实体 Live 闭环 |
 | `OBS-034` | Developer Support preparation 未接入生产单飞与 remediation 合同 | High | `resolved` | build 22 iOS 26.5.2 fresh-generation rehydration、Live preflight 与 cleanup 已闭环 |
 | `OBS-035` | `type --text` 第二次调用复用已关闭的 Pasteboard 会话 | High | `resolved` | `f2071f0` 修复；iOS 26.5.2 连续实体输入通过，无粘贴权限弹窗 |
-| `OBS-036` | 高位 ECID 被 Lockdown 整数解析拒绝，导致 iOS 17+ prepare 误报 Developer Support 不可用 | High | `investigating` | 高位 `UniqueChipID` unsigned parsing；等待 packaged candidate 验证 |
-| `OBS-038` | 新用户目录下Runtime启动被Developer Image store目录初始化阻断 | High | `investigating` | 目录回归、完整构建和make check通过；等待fresh-user packaged验证 |
+| `OBS-036` | 高位 ECID 被 Lockdown 整数解析拒绝，导致 iOS 17+ prepare 误报 Developer Support 不可用 | High | `resolved` | `a231318`按无符号解析`UniqueChipID`，v0.2.1起发布；2026-12-23 owner决定关闭，原验证设备已不存在，packaged补验转`DV-019` |
+| `OBS-038` | 新用户目录下Runtime启动被Developer Image store目录初始化阻断 | High | `resolved` | `35412e9`/`e96b3bd`首次运行逐级建目录并保留已有权限；2026-12-23新账号正式包0.2.4 (1)四种目录状态下`apps --json`均通过 |
 | `OBS-040` | 连续 launch 的 RemoteXPC 编号及失效 appControl 缓存导致 EOF | High | `resolved` | `2a2790c`；奇数序列/局部恢复/分类回归及 build 18 独立真机连续启动通过 |
 | `OBS-039` | iOS 26.6 安装签名测试 IPA 在 AFC staging 初始化阶段失败 | Medium | `resolved` | `e7ef4ac`修复AFC状态4/8与0/16；build 7缺目录及已有目录安装/卸载真机通过 |
 | `OBS-041` | 前台App覆盖安装以后台优先级等待，客户端中断后请求继续积压 | Medium | `investigating` | 0.2.4生产包已全局交付，完整Gate与iOS26入口通过；iOS18离线补验见DV-018 |
@@ -1593,87 +1593,28 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-036：高位 ECID 被 Lockdown 整数解析拒绝
 
-### 当前状态
-
-- 状态：`investigating`
-- 发现日期：2026-08-25
-- 严重度：High
-- 影响范围：iOS 17+ personalized Developer Support 的已挂载镜像查询和 `PulsePhone device prepare`。
-
-### 已确认根因与修复边界
-
-- 在 iPhone virtual device `0000FE01-8CBDBFB959DA98F8` 上，Lockdown 的 `UniqueChipID` 解码为
-  `int64(-8305271335003973384)`。其无符号 64 位位模式为
-  `10141472738705578232`，与 Xcode `devicectl` 的 ECID 一致。
-- 该值是高位 ECID 的有符号 plist 载体，不是负 ECID。`manifestUint` 正确地拒绝负数，
-  但不适合解析语义固定为无符号标识符的 `UniqueChipID`。
-- 修复只在 `OpenCoreDevicePersonalizedMounter` 读取 `UniqueChipID` 时采用专用无符号解析，
-  不放宽 catalog、size、epoch、chip 或 board 等通用字段的整数验证。
-
-### 当前验证与关闭标准
-
-- 高位、正常和无效 ECID 的 Go 回归测试已经通过。
-- 2026-08-25 使用此修复从源码编译 CoreDevice helper，在上述设备执行完整 helper wire 链路：
-  `queryMounted` 返回 `mounted=true`，`warmGeneration` 随后成功打开全部七项 CoreDevice 服务。
-- 新 packaged candidate 的 `PulsePhone device prepare --udid 0000FE01-8CBDBFB959DA98F8 --json`
-  不得再因 `personalization ECID` 失败；若有后续失败，必须报告其新的 typed root cause。
+- 状态：`resolved`（2026-12-23，owner决定关闭）；发现日期：2026-08-25；严重度：High。范围：iOS 17+ personalized Developer Support 的已挂载镜像查询和 `PulsePhone device prepare`。
+- 根因：高位 ECID 设备上，Lockdown 的 `UniqueChipID` 以负 `int64` 承载无符号 64 位值。原虚拟设备 `0000FE01-8CBDBFB959DA98F8` 上为 `int64(-8305271335003973384)`，即 `10141472738705578232`，与 Xcode `devicectl` 的 ECID 一致。`manifestUint` 正确拒绝负数，但不适用于语义固定为无符号标识符的 `UniqueChipID`。
+- 修复：源码 `a231318`（2026-08-25）只在 `OpenCoreDevicePersonalizedMounter` 读取 `UniqueChipID` 时采用专用无符号解析，不放宽 catalog、size、epoch、chip 或 board 等通用字段的整数验证；自 v0.2.1 起包含在每个 GitHub Release。
+- 已有验证：高位、正常和无效 ECID 的 Go 回归测试通过；2026-08-25 用该修复从源码编译的 CoreDevice helper 在上述设备完成 `queryMounted`（`mounted=true`），`warmGeneration` 随后打开全部七项 CoreDevice 服务。
+- 关闭说明：原关闭标准要求新 packaged candidate 在同一设备执行 `device prepare --json`，该步骤没有执行记录。owner 确认该虚拟设备已不存在，于 2026-12-23 决定不再等待并关闭本条。打包版本在高位 ECID 设备上的验证移入 `DV-019`（`deferred`）；本条关闭不代表该验证已通过。
 
 ## OBS-038：新用户目录下Runtime启动被Developer Image store目录初始化阻断
 
-### 当前状态
+- 状态：`resolved`（2026-12-23）；发现日期：2026-09-25；严重度：High。范围：fresh安装后所有需要冷启动Runtime的公开CLI，包括`apps`；本地Developer Image诊断入口。合同：TRD 07 §30.2；PRD §8公开CLI与§19用户级安装。
+- 根因：首次运行时`~/Library/Application Support/PulsePhone`不存在，Runtime直接初始化Developer Image store，单级`mkdir(DeveloperImages, 0700)`在父目录缺失时失败，入口泛化为`internalFailure: runtimeFailed`。手工`mkdir -p`得到的0755目录又因store当时要求精确0700而被拒绝。
+- 修复：`35412e9`（源自`0e57b63`）让Runtime与CLI诊断入口在初始化store之前共用`openDeveloperImageStoreAnchor()`，从系统用户数据库确定的home逐级校验并创建缺失的`Application Support`、`PulsePhone`、`DeveloperImages`。`e96b3bd`（合同`7574bca`）让PulsePhone及其全部下级持久目录在已存在时复用并保留原权限，缺失时按0700创建；所有者、真实目录、no-follow与identity校验保留，symlink或foreign节点fail closed，不替用户chmod，文件与锁仍要求0600，Runtime临时base保持精确mode。
+- 自动化：HostPaths、Developer Image assets、Logging与下载接管共101项模块回归通过，覆盖首次创建、缺失Application Support、0755/0775/0777复用、symlink拒绝且不写入外部目标；classic/personalized Go Helper目录回归同步。完整`make check`在`d43d309`以及0.2.3、0.2.4候选上通过。
+- 同用户模拟（2026-10-14）：development 0.2.2 build 5在移走本用户数据目录后`apps`成功，目录由产品创建为0700；预建0755目录同样成功且权限保持。该结果当时不作为新用户环境验收。
+- 关闭验收（2026-12-23，新用户环境加正式包）：同一台Mac（macOS 27.0）上新建标准用户`pulsephone-test`，其`~/Library/Application Support`为空且没有PulsePhone数据目录；经`self install`安装全局生产`0.2.4 (1)`（Developer ID签名、已公证，CLI、Runtime与两个Helper的SHA-256与管理员账号已安装副本一致），`version`返回0.2.4 build 1，`devices`列出`00008110-001A7D523E90401E` / iOS 27.3.1 (`24C101`)。随后四次`apps --json`均返回`ok=true`、60项、`truncated=false`、退出码0：
+  - 产品目录完全缺失的首次运行：`Application Support`、`PulsePhone`、`DeveloperImages`及其全部下级目录由产品创建为0700，属主为该用户；Runtime状态为`full`。
+  - 目录已存在时再次运行。
+  - 把`Application Support`及全部产品目录共14个改为0755后运行，运行后权限保持0755。
+  - 删除`DDI`、`BaseImage`、`assets`且其余目录为0755时运行，被删目录重建为0700，其余保持0755。
 
-- 状态：`investigating`
-- 发现日期：2026-09-25
-- 严重度：High
-- 影响范围：fresh安装后所有需要冷启动Runtime的公开CLI，包括`apps`；本地Developer Image诊断入口。
-- 合同：TRD 07 §30.2私有目录0700、no-follow；PRD §8公开CLI与§19用户级安装。
-
-### 根因与关闭标准
-
-- 已安装0.2.2在iOS 18.7.8目标上，`devices`成功但`apps --json`在Runtime readiness前返回`internalFailure: runtimeFailed(code: "internalFailure")`。首次运行时`~/Library/Application Support/PulsePhone`不存在；Runtime直接初始化Developer Image store，单级`mkdir(DeveloperImages, 0700)`在父目录缺失时失败。
-- 手动`mkdir -p`使用默认umask 022创建的`PulsePhone/DeveloperImages`均为0755；store要求owned且精确0700，因此仍失败。把两目录收紧为0700后，同一已安装App、设备和命令返回`ok=true`、`truncated=false`及完整列表；原始Runtime异常仍被入口泛化为`internalFailure`。
-- 修复必须由产品在首次运行时安全逐级创建缺失目录，并让CLI诊断入口共享。按用户确认的最新原则，PulsePhone及其全部下级持久目录已存在时复用、保留原权限，不因0755等非默认mode拒绝；symlink、非目录或非本用户节点仍fail closed，不替用户修改权限，文件/锁的0600要求不变。覆盖fresh、多层0755复用、混合缺失目录及安全拒绝；完整Xcode Gate及fresh packaged在未预建产品目录的环境运行`apps --json`成功后才可关闭。
-
-### 2026-09-25 实施checkpoint
-
-- 分支`codex/fix-runtime-first-launch-store`采用既有AnchoredFileSystem从可信home验证祖先、创建缺失的Application Support与私有两级目录，Runtime和CLI诊断共用。新增fresh、重复调用、缺失Application Support及0755 fail-closed单测。`swift build --target PulsePhoneRuntimeExecutable`和测试源码语法检查通过；当前主机仅选中Command Line Tools，`swift test --filter AnchoredFileSystemTests`因工具链缺少XCTest而未运行到测试，CLI整模块另在未改动的`CLIHelpRenderer.swift:133`发生type-check超时。当前唯一下一动作：在完整Xcode环境运行focused与`make check`，再用fresh packaged候选验证空产品目录冷启动，按结果关闭或继续修复。
-- 源码、回归和合同checkpoint提交`0e57b63`；尚未作为经过完整Gate的候选合并到main。
-
-### 2026-10-14 独立修复分支复核
-
-- 从公开`main`的`b8361bb`创建`codex/first-install-fixes`，迁入`0e57b63`的目录初始化修复。Runtime与CLI Developer Image诊断共用`openDeveloperImageStoreAnchor()`，从系统用户数据库确定的home逐级验证并创建缺失私有目录，原先父目录缺失的根因已在实现层修复；没有迁入iPad支持、临时签名或执行服务改动。
-- 在当前Xcode 27 / Swift 6.4环境中，以仅包含仓库原样`PulsePhoneSharedDefinitions`、`PulsePhoneHostPaths`源码及HostPath测试/fixture的临时SwiftPM包运行测试：32项通过，0失败。包含首次创建、缺失Application Support、重复初始化、拒绝既有0755，以及新增的产品目录/存储目录symlink拒绝且不写入外部目标。此结果是模块回归，不替代production packaged验收。
-- `swift build --target PulsePhoneRuntimeExecutable`通过。结构校验、Python tooling校验、Go依赖/生成校验、Go测试及两个Go Helper构建通过。
-- 独立复核同批安装器PATH修改：安装成功后从JSON result取得launcher路径，为zsh/bash幂等配置未来终端，并对当前终端仅输出`export PATH=...`。补修Bash直接新建`.bash_profile`会遮蔽既有`.bash_login`/`.profile`的问题；现按Bash优先级更新既有login profile。安装器13项测试及全部tooling Python 25项测试通过；PRD、TRD 06和README同步最终行为，清除旧版“安装脚本不写profile”的矛盾描述。
-- 用户随后确认安装输出范式，合同提交`b345c76`：安装器按阶段显示下载、checksum、签名/Gatekeeper及安装结果，列出App/launcher路径，逐profile说明已更新或配置已存在；PATH未配置完成时明确保留App已安装结果。成功时不混入下载进度与系统校验原始诊断，失败时保留校验诊断并退出。既有安装器回归补充实际文件结果断言，全部tooling Python仍为25项通过；结构及Python tooling校验通过。本次仅调整安装输出，没有修改产品目录权限策略，也没有重跑正式安装包安装流程；先前fresh packaged关闭条件不变。
-- 用户随后明确并授权统一目录复用原则，合同提交`7574bca`，替代此前持久目录0755 fail-closed要求：PulsePhone及全部下级持久目录保留已有mode，缺失时按0700创建；owner/type/no-follow、identity和文件/lock 0600要求继续保留。HostPaths显式启用持久目录权限兼容，Runtime临时base保持精确mode；VideoSourceMappings复用Application Support父目录初始化；Developer Image store和内部目录、容量统计、下载接管、classic/personalized Go Helper及ActionLogs的目录mode检查同步调整。Configuration原本兼容，新增回归确认不chmod。
-- 本次使用临时SwiftPM包加载仓库原样生产源码，并复制原样测试与Fixtures，避开未改动GUI编译阻塞：HostPaths 35项、Developer Image assets 28项、Logging 31项、下载接管及其现有recovery支持测试7项，共101项通过、0失败。覆盖产品父目录0755/0775/0777复用、缺失子目录0700、多层资产目录0755下publish/read/accounting/rebuild/prune、mapping replace/load/clear、Configuration保存、日志prune/clear、flock接管，以及既有symlink/owner/type/identity和文件权限拒绝。初次临时包缺少共享测试helper，补入仓库原样VerifiedProcessRecoveryTests后完整模块回归通过；未修改产品来绕过测试。
-- 本次`swift build --target PulsePhoneRuntimeExecutable`、Go全量测试、两个Go Helper构建、结构/Python tooling/Go依赖与生成校验通过。当前候选再次运行`make build`仍在未改动的`ProductionSampleBufferDisplay.swift:68`遇到Swift 6.4 data-race编译错误；`make check`仍在doctor的Go 1.26.2精确版本检查处停止。未将模块结果视为完整Gate或packaged通过，未合入main或发布。
-- 当前完整验证仍未通过：`make check`在doctor处因仓库锁定Go 1.26.2、当前Go 1.26.8而停止；`make build`与仓库内`swift test --filter AnchoredFileSystemTests`在未改动的`ProductionSampleBufferDisplay.swift:68`遇到Xcode 27并发检查错误，尚未运行到整包测试。没有将临时验证包的结果描述为整包通过。
-- 唯一下一动作：在满足仓库工具链要求且主线GUI可构建的环境完成`make check`与正式packaging，再在没有预建PulsePhone产品目录的可信新用户环境运行packaged `apps --json`并确认成功；全部关闭标准满足前保留`investigating`。修复已于2026-10-14快进合入公开`main`（源码`9fa73a9`），尚未发布。
-
-### 2026-10-14 main集成复核
-
-- 按owner授权，将`codex/first-install-fixes`的7个提交快进合入`main`（`b8361bb -> 9fa73a9`），包括首次启动目录初始化/已有目录权限兼容、安装器PATH与输出、`launch --env`。`PulsePhone-first-install-fixes`工作区已删除，6份验证日志已校验复制到主工作区的`build/observations/launch-environment-20261014/`；其他工作区保持原状。
-- 在`PulsePhone-public`的合并后`main`上复跑`make build`，仍在`ProductionSampleBufferDisplay.swift:68`遇到`displaySample`并发隔离编译错误；`make check`仍因doctor要求Go 1.26.2、本机Go 1.26.8而停止。日志位于`build/observations/first-install-main-integration-20261014/`。本checkpoint没有更新可发布App产物，也未执行fresh-user packaged或`launch --env`实机验收；OBS继续保持`investigating`，下一动作仍为解决既有构建/工具链阻塞后完成正式candidate与新用户验收。
-
-### 2026-10-14 构建与工具链修复
-
-- 根因：Xcode 27 SDK将`AVSampleBufferDisplayLayer`的旧enqueue入口隔离到MainActor，后台capture路径传入非Sendable的`CMSampleBuffer`触发Swift 6.4编译错误。改用macOS 14起可用、Apple明确支持后台enqueue的`sampleBufferRenderer`，保留副本attachments和同步投递/计时边界；失败恢复与清屏一并使用renderer，不混用layer旧渲染入口。没有关闭并发检查或添加unchecked Sendable来绕过错误。合同提交`91bc277`。
-- Go doctor改为接受稳定版`1.26.x`，保留go.mod的1.26.2推荐基线和`GOTOOLCHAIN=local`。通过实际doctor执行验证1.26.0/2/8/10接受，1.25、1.27、rc、devel和错误分隔符拒绝；当前Go 1.26.8通过。完整`make build`和26项Python tooling测试通过。首轮完整`make check`暴露既有Wire断言漏列已实现的`capabilityResults`、README生成模板未同步此前安装器/目录/launch及OmniParser文字的问题，已按既有schema与README校准断言、模板及README hash fixture；另有两个packaging调用因未提交工作区被clean-tree guard拒绝，必须提交后重跑，不绕过该guard。
-- 新构建debug executable放在仅含Registries/Schemas的临时App路径执行`launch --help`，确认包含`--env <KEY=VALUE>...`、重复覆盖/空值/限制说明及示例；README、PRD、TRD和既有CLI help断言均已覆盖。本smoke不属于正式packaged验收。
-- 干净提交`da29daa`上重跑整套Swift测试，既有Wire/README问题已通过，仅两个packaging入口失败：Xcode 27默认swiftbuild引擎与既有Release `-no-whole-module-optimization`/`-num-threads 1`参数组合产生缺失`*-primary.d`。同参数在native引擎的SharedDefinitions Release probe通过；packaging编译和bin-path查询均显式选择native，不改变优化级别、安全检查或产物规范，后续需用完整package回归确认。
-- 干净源码提交`d43d309`完整`make check`最终通过：908项Swift测试零失败、Go全量、生成文件校验、7项Python registry及current合同校验通过；另行26项Python tooling与37项focused Swift通过。两个实际development package冷构建、44项公开CLI入口smoke和性能证据收集的可审计unknown测试均通过，后者不是实体性能通过声明。包内实际`launch --help`也确认`--env`完整描述；development App及candidate/测试证据保存到主工作区的同名observations目录，不作为正式分发版。
-- 证据目录：`build/observations/build-toolchain-20261014/`（build/check、初始失败定位、focused/Python/self-test及debug/packaged launch help日志；`development/PulsePhone.app`与`objects/`为开发验证产物）。下一动作：生成正式candidate并在没有预建PulsePhone产品目录的新用户环境完成packaged验收；OBS保持`investigating`，`launch --env`实机状态仍为`DV-013/notTested`。
-
-### 2026-10-14 本机安装与实体功能验收
-
-- 使用源码`d43d309`的development App（0.2.2 build 5，ad hoc签名），经`self install`更新本机App；CLI、Runtime及两个Helper的SHA-256与源包一致。旧build 1保留本地备份。证据：`build/observations/local-validation-20261014/acceptance.json`及同目录README。
-- 先停止Runtime并原子移走本用户既有PulsePhone数据目录，再通过全局launcher运行真实`apps`：产品父目录完全缺失时成功，PulsePhone和DeveloperImages由产品创建为0700；预建产品根、DeveloperImages、Configuration及manifests为0755时同样成功，全部mode保持0755。每次停止Runtime后恢复原数据根，dev/inode/mode一致。此结果只覆盖同一Mac/同一用户的缺目录模拟，不替代全新Mac/新用户正式candidate验收，OBS继续`investigating`。
-- 对安装器真实`configure_path`函数使用隔离home和真实zsh/bash交互shell：zsh写`.zshrc`，bash更新既有`.profile`和`.bashrc`且不新建遮蔽它的`.bash_profile`；重复执行不重复写行，输出明确列出文件，shell均找到build 5。没有改写用户真实profile，也未执行完整下载/签名/Gatekeeper安装流水线。本机Go 1.26.8 doctor通过。
-- boya-iPhone / iOS 26.6 (`23G71`) 的`device prepare`返回`alreadyReady/alreadyMounted`，不代表冷下载通过。受控ENV Probe在真实App进程中验证`launch --env`覆盖、空值、中文、等号、不继承Mac变量、连续重启与无env对照通过，细节归`DV-013`。Live生产窗口显示测试画面并随进程切换更新，确认renderer实际显示功能；不扩大为性能矩阵通过。
-- 独立发现`app.install`在`afcOpen`失败，归`OBS-039`；经Apple devicectl部署同一测试App后独立完成launch验收。测试结束由PulsePhone成功卸载，`apps`确认bundle缺失，关闭本轮Live窗口并停止Runtime，最终`notRunning`。本机保留build 5，旧用户数据已恢复；Live正常使用可能更新视频源映射。
-- 唯一下一动作：在可信全新Mac/新用户环境使用正式candidate验证缺产品目录的首次冷启动；本轮不发布、不关闭OBS-038。
+  结束后`stop`与`runtime status`确认`notRunning`，没有遗留进程。
+- 边界：测试时设备上的开发者镜像已由此前会话挂载，新账号的首次运行没有触发镜像下载，不代表冷下载路径已在新账号上验证。`~/Library`须已存在；home或数据目录为symlink时仍fail closed；启动阶段的其他错误仍统一报为`internalFailure`。
+- 证据：`build/observations/obs036-038-closure-20261223/`（`summary.json`及各步envelope、目录与权限记录；应用列表已脱敏为计数）。2026-09-25至2026-10-14的实施、复核与工具链修复过程见 Git 历史。
 
 ## OBS-039：iOS 26.6 安装签名测试 IPA 在 AFC staging 初始化阶段失败
 
