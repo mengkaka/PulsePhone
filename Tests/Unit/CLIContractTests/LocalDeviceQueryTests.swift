@@ -75,7 +75,16 @@ final class LocalDeviceQueryTests: XCTestCase {
         XCTAssertEqual(result.deviceClass, "iPad")
         XCTAssertEqual(result.name, "Pad")
         XCTAssertEqual(result.probeProvenance, .snapshot)
-        let human = try DeviceInfoCommand(queries: queries).run(outputMode: .human)
+        // The human entry needs the explicit target too: an iPad is never a default target.
+        XCTAssertThrowsError(
+            try DeviceInfoCommand(queries: queries).run(outputMode: .human)
+        ) { error in
+            XCTAssertEqual(error as? LocalDeviceQueryError, .noDeviceConnected)
+        }
+        let human = try DeviceInfoCommand(queries: queries).run(
+            canonicalUDID: CanonicalUDID(canonicalString: "AAAA"),
+            outputMode: .human
+        )
         XCTAssertTrue(human.contains("Class: iPad"))
         XCTAssertFalse(human.contains("Class: iPhone"))
     }
