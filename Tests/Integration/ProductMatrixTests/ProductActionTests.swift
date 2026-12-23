@@ -8,22 +8,26 @@ import XCTest
 
 final class ProductActionTests: XCTestCase {
     func testBundledPublicSurfaceUsesProductionRoutes() throws {
+        let token = UUID().uuidString
+        let copy = Self.repositoryRoot.appendingPathComponent("build/test-copy-\(token)")
+        defer { try? FileManager.default.removeItem(at: copy) }
         let package = Process()
         package.executableURL = Self.repositoryRoot.appendingPathComponent(
-            "Scripts/package-app"
+            "Scripts/test-package"
         )
-        package.arguments = ["--objects-root", "build/evidence/objects"]
+        package.arguments = ["--copy", "matrix", "--token", token]
         package.currentDirectoryURL = Self.repositoryRoot
         let packageOutput = Pipe()
         package.standardOutput = packageOutput
         package.standardError = packageOutput
         try package.run()
-        package.waitUntilExit()
         let packageText = String(
             decoding: packageOutput.fileHandleForReading.readDataToEndOfFile(),
             as: UTF8.self
         )
+        package.waitUntilExit()
         XCTAssertEqual(package.terminationStatus, 0, packageText)
+        guard package.terminationStatus == 0 else { return }
 
         let smoke = Process()
         smoke.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -32,9 +36,7 @@ final class ProductActionTests: XCTestCase {
                 "Tests/Integration/ProductMatrixTests/product_matrix.py"
             ).path,
             "--smoke-bundle",
-            Self.repositoryRoot.appendingPathComponent(
-                "build/staging/PulsePhone.app"
-            ).path,
+            copy.appendingPathComponent("PulsePhone.app").path,
         ]
         smoke.currentDirectoryURL = Self.repositoryRoot
         let smokeOutput = Pipe()

@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""One cold, unreserved assembly per Swift suite; private copies for its consumers."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / 'build'
+PACKAGE = runpy.run_path(str(ROOT / 'Scripts/package-app'))
+require = PACKAGE['require']
+HANDOFF = 'PULSEPHONE_TEST_ASSEMBLY_V1'
+OBJECTS = 'build/evidence/objects'
+CONSUMERS = ('matrix', 'performance')
+
+
+def build(directory: Path) -> dict:
+    identity = PACKAGE['development_signing_identity'](None)
+    result = PACKAGE['package_app'](OBJECTS, None, publish_staging_app=False, test_directory=directory)
+    require(identity == PACKAGE['development_signing_identity'](None), 'test signing identity changed')
+    result['directory'] = directory.name
+    result['identity'] = identity
+    return result
+
+
+def verify(receipt: dict, app: Path) -> None:
+    commit, state = PACKAGE['repository_state']()
+    require(receipt['identity'] == PACKAGE['development_signing_identity'](None), 'test signing identity changed')
+    digest = receipt['releaseCandidateInputHash']
+    key = PACKAGE['domain_hash'](PACKAGE['PATH_KEY_DOMAIN'], {
+        'artifactDomain': 'developmentCandidateInput', 'opaqueID': digest, 'schemaVersion': 1,
+    })
+    path = Path(OBJECTS) / key / 'release-candidate-input.v1.json'
+    require(receipt['path'] == path.as_posix(), 'test input path mismatch')
+    candidate = PACKAGE['load_canonical'](ROOT / path)
+    require(PACKAGE['domain_hash'](PACKAGE['CANDIDATE_INPUT_DOMAIN'], candidate) == digest,
+            'test input hash mismatch')
+    require(candidate['candidateKind'] == 'developmentAssembly' and candidate['sourceCommit'] == commit
+            and candidate['worktreeState'] == state, 'test assembly source mismatch')
+    config = PACKAGE['load_canonical'](PACKAGE['CONFIGURATION_PATH'])
+    info = config['infoPlist']
+    info['PulsePhoneLocalBuild'] = 'test'
+    require(candidate['candidate']['appVersion'] == config['appVersion']
+            and candidate['candidate']['buildID'] == config['buildID']
+            and plistlib.loads((app / 'Contents/Info.plist').read_bytes()) == info,
+            'test assembly configuration mismatch')
+    manifest = PACKAGE['content_manifest'](app)
+    require(manifest == candidate['appBundleContentManifest'] and
+            PACKAGE['domain_hash'](PACKAGE['APP_CONTENT_DOMAIN'], manifest) == candidate['candidate']['appBundleContentHash'],
+            'test assembly content mismatch')
+    PACKAGE['verify_seal'](app)
+
+
+def suite() -> None:
+    with tempfile.TemporaryDirectory(prefix='test-suite-', dir=BUILD) as temporary:
+        directory = Path(temporary)
+        receipt = build(directory)
+        print('test-package: cold assembly', receipt['releaseCandidateInputHash'], flush=True)
+        env = {**os.environ, HANDOFF: json.dumps(receipt)}
+        subprocess.run(['/usr/bin/xcrun', 'swift', 'test', '--configuration', 'debug'],
+                       cwd=ROOT, env=env, check=True)
+        for consumer in CONSUMERS:
+            require((directory / consumer).read_text() == receipt['releaseCandidateInputHash'],
+                    f'{consumer} did not consume the suite assembly')
+        verify(receipt, directory / 'PulsePhone.app')
+        print('test-package: verified shared assembly for', *CONSUMERS, flush=True)
+
+
+def consume(consumer: str, token: str) -> dict:
+    require(re.fullmatch(r'[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}', token), 'invalid test copy token')
+    destination = BUILD / ('test-copy-' + token)
+    destination.mkdir(mode=0o700)
+    app = destination / 'PulsePhone.app'
+    if HANDOFF in os.environ:
+        receipt = json.loads(os.environ[HANDOFF])
+        require(re.fullmatch(r'test-suite-[a-z0-9_]+', receipt['directory']), 'invalid test scope')
+        directory = BUILD / receipt['directory']
+        require(directory.is_dir() and not directory.is_symlink(), 'missing test scope')
+        shutil.copytree(directory / app.name, app, symlinks=True)
+        verify(receipt, app)
+        with (directory / consumer).open('x') as used:
+            used.write(receipt['releaseCandidateInputHash'])
+    else:
+        # An individually filtered test never picks up an old suite or staging bundle.
+        receipt = build(destination)
+        verify(receipt, app)
+    return {k: receipt[k] for k in ('path', 'releaseCandidateInputHash')}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--suite', action='store_true')
+    mode.add_argument('--copy', choices=CONSUMERS)
+    parser.add_argument('--token')
+    args = parser.parse_args()
+    BUILD.mkdir(exist_ok=True)
+    require(not BUILD.is_symlink(), 'unsafe build directory')
+    if args.suite:
+        suite()
+    else:
+        require(args.token, 'missing copy token')
+        print(json.dumps(consume(args.copy, args.token)))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f'test-package: {error}')

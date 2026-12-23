@@ -315,9 +315,13 @@ final class PerformanceContractTests: XCTestCase {
     }
 
     func testPackagedCandidateCollectionPublishesAuditableUnknown() throws {
+        let token = UUID().uuidString
+        let copy = repositoryRoot.appendingPathComponent("build/test-copy-\(token)")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let app = copy.appendingPathComponent("PulsePhone.app").path
         let package = try runProcess(
-            executable: "Scripts/package-app",
-            arguments: ["--objects-root", "build/evidence/objects"]
+            executable: "Scripts/test-package",
+            arguments: ["--copy", "performance", "--token", token]
         )
         XCTAssertEqual(package.status, 0, package.error)
         let packageResult = try XCTUnwrap(
@@ -329,6 +333,7 @@ final class PerformanceContractTests: XCTestCase {
         let collection = try runTool([
             "collect",
             "--candidate-input", candidateInput,
+            "--candidate-app", app,
             "--target-udid", target,
             "--minimum-duration-ms", "1000",
             "--required-reconnect-count", "0",
@@ -372,6 +377,7 @@ final class PerformanceContractTests: XCTestCase {
         let mappedCollection = try runTool([
             "collect",
             "--candidate-input", candidateInput,
+            "--candidate-app", app,
             "--target-udid", target,
             "--minimum-duration-ms", "1000",
             "--required-reconnect-count", "0",

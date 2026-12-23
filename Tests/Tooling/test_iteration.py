@@ -5,7 +5,7 @@ import runpy
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 DEV = runpy.run_path(str(ROOT / 'Scripts/dev-rebuild-live'))
@@ -31,9 +31,9 @@ class DevBuildTests(unittest.TestCase):
         replies = [DEV['CapabilityPreparing']('preparing'), {'result': {'disposition': 'opened'}},
                    {'result': {'targets': [{'state': 'full'}]}}]
         with patch.dict(cls.launch_and_wait_ready.__globals__, {'log_event': lambda *a, **kw: None}),              patch('time.sleep'), patch.dict(cls.launch_and_wait_ready.__globals__,
-                                              {'run_product_cli': unittest.mock.Mock(side_effect=replies)}):
+                                              {'run_product_cli': Mock(side_effect=replies)}):
             self.assertEqual(obj.launch_and_wait_ready(), {'runtimePID': 1})
-        unknown = unittest.mock.Mock(side_effect=DEV['DevRebuildLiveError']('unknown'))
+        unknown = Mock(side_effect=DEV['DevRebuildLiveError']('unknown'))
         with patch.dict(cls.launch_and_wait_ready.__globals__, {'run_product_cli': unknown}):
             with self.assertRaisesRegex(DEV['DevRebuildLiveError'], 'unknown'):
                 obj.launch_and_wait_ready()
@@ -65,6 +65,65 @@ class DevBuildTests(unittest.TestCase):
                     (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'PulsePhoneLocalBuild': kind}))
                     with self.assertRaisesRegex(release['ReleaseError'], 'local builds'):
                         validate()
+
+
+class TestAssemblyTests(unittest.TestCase):
+    def setUp(self):
+        self.test = runpy.run_path(str(ROOT / 'Scripts/test-package'))
+        self.package = self.test['PACKAGE']
+        (ROOT / 'build').mkdir(exist_ok=True)
+        self.tmp = tempfile.TemporaryDirectory(dir=ROOT / 'build')
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.app = self.root / 'PulsePhone.app'
+        (self.app / 'Contents').mkdir(parents=True)
+        config = self.package['load_canonical'](self.package['CONFIGURATION_PATH'])
+        config['infoPlist']['PulsePhoneLocalBuild'] = 'test'
+        (self.app / 'Contents/Info.plist').write_bytes(plistlib.dumps(config['infoPlist']))
+        manifest = self.package['content_manifest'](self.app)
+        digest = self.package['domain_hash'](self.package['APP_CONTENT_DOMAIN'], manifest)
+        self.candidate = {'candidateKind': 'developmentAssembly', 'sourceCommit': 'a' * 40,
+                          'worktreeState': 'clean', 'appBundleContentManifest': manifest,
+                          'candidate': {'appVersion': config['appVersion'], 'buildID': config['buildID'],
+                                        'appBundleContentHash': digest}}
+        objects = self.root / self.test['OBJECTS']
+        objects.mkdir(parents=True)
+        path = self.package['write_candidate'](objects, self.candidate)
+        self.receipt = {'identity': '-', 'path': str(path.relative_to(self.root)),
+                        'releaseCandidateInputHash': self.package['domain_hash'](
+                            self.package['CANDIDATE_INPUT_DOMAIN'], self.candidate)}
+        self.verify = self.test['verify']
+        self.enter_patch(patch.dict(self.verify.__globals__, {'ROOT': self.root}))
+        self.enter_patch(patch.dict(self.package, repository_state=lambda: ('a' * 40, 'clean'),
+                                    development_signing_identity=lambda _: '-', verify_seal=Mock()))
+
+    def enter_patch(self, context):
+        context.start()
+        self.addCleanup(context.stop)
+
+    def test_reject_stale_identity_and_changed_tree(self):
+        self.verify(self.receipt, self.app)
+        for key in ['path', 'identity', 'releaseCandidateInputHash']:
+            with self.assertRaises(self.package['PackagingError']):
+                self.verify({**self.receipt, key: 'wrong'}, self.app)
+        with patch.dict(self.package, repository_state=lambda: ('b' * 40, 'clean')):
+            with self.assertRaisesRegex(self.package['PackagingError'], 'source mismatch'):
+                self.verify(self.receipt, self.app)
+        (self.app / 'unexpected').touch()
+        with self.assertRaisesRegex(self.package['PackagingError'], 'content mismatch'):
+            self.verify(self.receipt, self.app)
+
+    def test_test_assembly_never_reserves_or_publishes_even_on_build_failure(self):
+        build = self.package['package_app']
+        with patch.dict(build.__globals__, BUILD=self.root, repository_state=lambda: ('a' * 40, 'clean'),
+                        allocated_build_configuration=Mock(side_effect=AssertionError('number reserved')),
+                        publish_staging=Mock(side_effect=AssertionError('staging replaced')),
+                        swift_products=Mock(side_effect=RuntimeError('build failed'))):
+            with self.assertRaisesRegex(RuntimeError, 'build failed'):
+                build('build/evidence/objects', None, publish_staging_app=False, test_directory=self.root)
+            with self.assertRaisesRegex(self.package['PackagingError'], 'must not publish'):
+                build('build/evidence/objects', None, test_directory=self.root)
+            self.assertFalse(list(self.root.glob('cold-*')))
 
 
 if __name__ == '__main__':

@@ -293,7 +293,7 @@ build:
 
 test:
 	@developer_dir="$$('/usr/bin/xcode-select' -p)"; \
-	DEVELOPER_DIR="$$developer_dir" /usr/bin/xcrun swift test --configuration debug
+	DEVELOPER_DIR="$$developer_dir" Scripts/test-package --suite
 
 verify-standard-errors:
 	@developer_dir="$$('/usr/bin/xcode-select' -p)"; \

@@ -1027,9 +1027,15 @@ def package_app(
     publish_staging_app: bool = True,
     include_component_code_directory_hashes: bool = False,
     configuration_override: dict[str, Any] | None = None,
+    test_directory: Path | None = None,
 ) -> dict[str, Any]:
     source_commit, worktree_state = repository_state()
-    if not allow_active_staging:
+    if test_directory is not None:
+        require(not publish_staging_app and configuration_override is None,
+                "test assembly must not publish to release staging")
+        configuration_override = load_canonical(CONFIGURATION_PATH)
+        configuration_override["infoPlist"]["PulsePhoneLocalBuild"] = "test"
+    elif not allow_active_staging:
         require_staging_inactive()
     signing_identity = development_signing_identity(
         development_signing_identity_value
@@ -1044,11 +1050,14 @@ def package_app(
     require(mapping.get("schemaVersion") == 1 and mapping.get("bundleRoot") == "PulsePhone.app", "bundle mapping")
     validate_bundle_mapping(mapping)
     require(configuration.get("schemaVersion") == 1, "candidate configuration")
-    build_root = candidate_build_root()
-    products = swift_products(build_root)
-    products.update(go_products(build_root))
+    if test_directory is None:
+        build_root = candidate_build_root()
+    else:
+        build_root = Path(tempfile.mkdtemp(prefix="cold-", dir=test_directory))
     temporary = Path(tempfile.mkdtemp(prefix="pulsephone-app-", dir=BUILD))
     try:
+        products = swift_products(build_root)
+        products.update(go_products(build_root))
         app = assemble_app(temporary, products, configuration)
         validate_release_helper_bundle(app)
         seal_app_bundle(app, configuration, signing_identity)
@@ -1075,12 +1084,15 @@ def package_app(
             "sourceCommit": source_commit,
             "worktreeState": worktree_state,
         }
+        require(repository_state() == (source_commit, worktree_state), "source changed during assembly")
         objects_root = verified_objects_root(objects_root_value)
         candidate_path = write_candidate(objects_root, candidate)
         if before_publish is not None:
             require(publish_staging_app, "publication callback requires staging publication")
             before_publish(app_hash)
-        if publish_staging_app:
+        if test_directory is not None:
+            os.rename(app, test_directory / app.name)
+        elif publish_staging_app:
             publish_staging(app)
     finally:
         if temporary.exists():
