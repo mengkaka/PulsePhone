@@ -44,19 +44,26 @@
 2. 创建独立 feature branch，命名为`codex/<short-task-slug>`；不得让多个 agent 在同一分支或同一 worktree 并行修改。
 3. 在仓库同级目录创建独立 worktree，例如`../PulsePhone-<short-task-slug>`，并在该 worktree 内完成后续开发。
 4. 进入 feature worktree 后，才允许创建`docs/TEMP_<TASK>_TODO.md`或`TEMP_<TASK>_TODO.md`；临时 todo 只属于当前 feature worktree，不得提交。
-5. feature worktree 内应先运行与当前功能相关的最小必要测试；涉及OBS或产品闭环时，按对应合同和验证文档完成更高层级验证。
+5. 先按下文做定向回归；关联问题按共同机制成批验收。每个问题独立记录结果，提交、改状态或一次调试不自动触发完整检查。
 6. 任务完成前必须删除临时 todo，确认`git status --short`没有意外文件，然后提交需要保留的实现、测试和文档改动。
 7. 回到集成分支所在 worktree，确认当前分支正确，优先使用`git merge --ff-only <feature-branch>`合并；不能fast-forward时，先明确差异来源，再rebase或普通merge。
-8. 合并成功后删除对应 feature worktree，再在集成分支 worktree 中运行完整构建：`make build`。需要完整验证或OBS关闭时，继续运行`make check`以及任务要求的packaged/实体设备验证。
+8. 合并成功后删除对应 feature worktree，再在集成分支 worktree 中运行完整构建：`make build`。在批次收尾执行一次 `make check` 和合同要求的打包/实体检查，已有等价证据按下文复用。
 9. 合并后构建通过，才可声明集成分支构建产物已更新；构建失败时不得声明任务完成，应修复失败或记录明确blocker。
+
+## 选择验证范围（TRD 08 开发与集成验证）
+
+- **快速修改**：按改动机制、直接调用者和既有失败选择 `make quick SWIFT_FILTER=LiveWindowTests` 或 `make quick GO_PACKAGE=./internal/coredevice GO_FILTER='TestTouch|TestDisplay'`，可组合。保留缓存，不要求提交。纯说明文字检查差异与引用。禁止只测新增方法而绕过生产调用路径。
+- **开发调试**：需要真实 App 时 `make dev`，显式单设备 `make dev-live UDID=...`；路径 `build/dev/PulsePhone.app`。允许 dirty，不作交付证据。不要为下一次调试反复冷构建、签正式证书或公证。
+- **集成**：按关联模块/功能批次统一 `make check`。涉及共享协议、身份、权限、并发、清理、构建或依赖时扩大回归，影响无法界定时提前完整检查。优先把完整检查放在合并后的集成分支。仅当 fast-forward 后同一 clean commit、配置、工具链、环境、隔离和必测集合一致，且有原始成功日志、测试 ID 及所需产物哈希时，才可引用已有对应结果；不能证实时重跑。集成分支 `make build`、独立重现测试和特定候选/真机要求不因此免除。
+- **发布**：只在 owner 明确要求时运行正式 `Scripts/package-app` 保留构建号，再做精确候选、签名、公证、安装和发布验收。严禁把开发/测试产物当正式候选。可选高保障仍须单独激活。
 
 ## 问题循环
 
 1. 从`OBSERVED_ISSUES.md`领取一个可执行问题，并确认其状态、严重度、合同引用、原因判断和关闭标准仍与当前代码一致。
 2. 查询`DEFERRED_VALIDATION.md`。只有精确场景命中且激活条件未满足时，才把该验证记录为`notTested`并继续其他工作；已观察到的失败、当前可做的代码修复和自动化回归不得跳过。
 3. 完成必要的合同更新、实现、自动化、packaged入口和当前可用实体设备验证。组件/model结果不能替代问题要求的production结果。
-4. 每个阶段及时更新同一OBS的状态、日期、提交、证据、剩余风险和唯一下一动作。已确认但主动延期时使用`deferred`并记录风险与恢复条件。
-5. 在开始调查、确认根因、形成合同/源码提交、完成关键验证、关闭/延期/阻塞等重要checkpoint后，更新对应OBS并关联精确提交、测试或设备证据。
+4. 在同一 OBS 记录影响范围、日期、根因、修复提交、局部与批次证据、风险及唯一下一动作。关联项可引用共同证据。已确认但主动延期时使用`deferred`并记录风险与恢复条件。
+5. 在立项、确认根因/方案、批次验收或阻塞交接时更新；中间实验可合并摘要，不要求逐次提交。局部通过但待批次验收的条目保持 `investigating`。
 6. 发现非显然、可重复、可能导致返工的机制时，将稳定结论写入 owning PRD/TRD、代码 guard、测试或当前OBS；普通测试失败和一次性操作不建立独立历史日志。
 7. 全部关闭标准满足后才标记`resolved`。只剩未提供环境的附加验证时，将该精确场景移入Deferred Validation，不让已修复问题长期保持`open`。
 8. 重复以上循环，直到没有`open`或`investigating`问题。此时仍须分别报告`deferred` OBS和Deferred Validation，不得把它们计为通过。

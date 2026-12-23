@@ -1656,6 +1656,8 @@ capability撤销必须由同requirement/use-scope的immutable legal material或e
 
 ### 18.6 Packaging 与法律
 
+- 本地增量开发包允许未提交修改；不得覆盖正式安装或候选 staging。开发和集成验证均不得消耗正式构建号或代替外部分发验收。关联修改可批量验收，但每项已声明的交付条件仍须满足。
+
 - 默认产品交付必须从 repository 的正式 packaging 入口构建并启动 `PulsePhone.app`，不能依赖测试专用 Runtime、stub GUIHost 或未打包的替代 executable。
 - app 内部依赖使用 bundle-relative lookup；当前开发机上的绝对路径、caller cwd 和临时构建目录不能成为运行合同。
 - 第一阶段发布包不包含 DDI；受控 Application Support cache按产品合同存在。

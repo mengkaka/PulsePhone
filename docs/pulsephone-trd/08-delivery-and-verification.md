@@ -16,6 +16,15 @@
 
 这项范围选择不放宽运行时行为、目标安全、错误语义、资源上限或生产装配。高保障配置未激活时，`Verification/evidence-policy.v1.json`、release requirement shards 和 M3 release-flow tooling 仍是可执行的可选 profile；不得因它们存在就自动启动旧 M3-013～M3-017 流程。
 
+### 开发与集成验证
+
+下列执行时机不改变 L0～L3 测试分类、产品合同或高保障 profile。按依赖和生产调用者选择验证，关联项可共用一次批次验收，不合并各项独有断言。
+
+1. 定向回归使用 SwiftPM / Go 增量缓存，不要求 clean 或 App 封装。空选择不得报告成功。
+2. `make dev` 和 `Scripts/dev-rebuild-live --udid …` 在 `build/dev/` 使用持久的 Debug SwiftPM 和独立 Go 缓存。允许 dirty，使用真实产品、资源与本地签名；资源仍按正式追踪清单收集，新增资源须先加入 Git。按内容及签名身份判断复用，发布前验证签名及入口，拒绝覆盖活动实例。Live 重建只接管本工作树开发包和指定设备，核对新进程及 Helper 身份。开发包不写 candidate 或正式计数。
+3. `make test` / `make check` 以 clean HEAD 生成一次独立冷构建的 developmentAssembly，使用配置中的测试 buildID，不预留计数、不发布到正式 staging。仅本次测试进程树可共用；两处消费者分别校验来源、配置、规范输入哈希、内容清单与 App 哈希，分别运行入口及性能断言。独立运行亦可自行组装。错误或变动不得回退到旧缓存。可重复性验证仍需独立冷构建。批次间只允许按 AGENTS 中的等价条件引用既有验证结果，不从旧提交接续候选。
+4. 正式分发从干净源码单独运行 `Scripts/package-app --objects-root build/evidence/objects`，仅此正常候选入口保留正式构建号；验证本次精确产物再签名、公证、staple、Gatekeeper、归档、安装和发布。测试/开发副本不能作为此入口的替代品。
+
 ### Default Product Delivery Acceptance
 
 默认交付必须从正式 packaging 入口构建并运行真实 `PulsePhone.app`，并在 owner 当时提供的 USB iPhone 上至少闭合：
