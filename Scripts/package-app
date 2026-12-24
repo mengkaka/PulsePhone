@@ -918,10 +918,12 @@ def parse_process_snapshot(value: str) -> list[ProcessIdentity]:
 
 
 def process_snapshot() -> list[ProcessIdentity]:
+    # macOS ps localizes lstart. Keep its five fields without the C locale
+    # escaping non-ASCII paths used to identify active staging processes.
     output = subprocess.check_output([
         "/bin/ps", "-ww", "-axo",
         "pid=,ppid=,pgid=,uid=,lstart=,command=",
-    ], text=True)
+    ], env=dict(os.environ, LC_ALL="en_US.UTF-8"), encoding="utf-8")
     return parse_process_snapshot(output)
 
 

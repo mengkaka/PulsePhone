@@ -73,6 +73,7 @@
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `resolved` | 2026-12-23，保留左上角与边界裁限回归通过；用户确认折叠不再跳回居中 |
 | `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
 | `OBS-049` | Duo 展开时 Live 底部边缘上滑无效 | Medium | `resolved` | 2026-12-24，`a167b3f` 集成检查通过；展开、折叠、再展开真机验收通过（DV-021） |
+| `OBS-050` | 中文环境下开发与打包脚本无法解析进程快照 | Medium | `investigating` | 2026-12-24，已复现 `make dev-live` 启动前失败，待修复共享快照采集 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1717,3 +1718,9 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 合同 `4bda657`，实现 `a167b3f`。复用开流时已验证的活动屏清单，区分 HID 服务号和 Indigo 目标，手势直到释放固定同一目标。旧实现新测试首帧实测为 0；修复后 `make quick` 定向 12 项及 `go test -race ./internal/coredevice -count=1` 通过，涵盖实际 XPC 编码、换屏后释放、下一手势重选、无效目标隔离与单屏快路径。
 - 同日 `make dev-live` 开发包 appContentHash `589f77756587c7cc578e542618a9d1ce7e4ba3ac83dd55cbf5766d2ef5372ad8`，同一展开 Duo、同一 post-capture Helper。Live 533×465 内从 (267,409) 拖至 (267,190)，两次均从计算器回到 App 资源库，期间点击图标重开计算器成功。设备截图 2853×2007，按顺序 SHA-256：`96355ce4e9ce1dac863e6db31cef6def4383818d5fc8b816d27f146007a65658` → `7a89510f89fd4f9c9f27bdc370eaf56450a4e723dd12bfe7120076fe9f0ff8ba` → `6b892b8ee4eef3c32837435a18ca10fefd5358dbd6ec25fee886a9c8189deb4e` → `e9a8ce600a05e4aabe6d79a98a4d4b81f0de28469207a1f5944bce42e2653cd2`。折叠与换屏额外实测见 DV-021；未发布。
 - `9721dde` 在 main 通过 `make build`、`make check`（GUI 230 项通过，RuntimeBootstrap 5 项需额外候选/设备配置的测试跳过，不计为实测）。本机 `build/observations/obs049/check.log` SHA-256 `5207435a0c313b90ae491e7f19dff53c30057d0162f1d58a85cb5117b660abe9`。关闭范围仅为已复现的展开 Live 边缘手势。
+
+## OBS-050：中文环境下开发与打包脚本无法解析进程快照
+
+- 状态：`investigating`，Medium，2026-12-24。TRD 08「开发与集成验证」：发布前必须识别活动实例，Live 仅接管当前工作树指定设备。`24720f4` 中文环境 `make dev-live` 报 `invalid process snapshot row`。
+- 根因：`Scripts/dev-rebuild-live` 复用 `Scripts/package-app` 的进程快照，macOS `ps` 的 `lstart` 在中文环境下输出四段而非五段，既会使短行报错，也可能错切带参数的命令。纯 `C` 环境又会转义中文路径，影响身份匹配。
+- 计划与关闭条件：只固定 `ps` 子进程的时间格式和 UTF-8 字符处理；回归真实中文路径、活动实例保护和错误拒绝，验证中文开发入口及集成检查。不执行正式发布。唯一下一动作：先在原实现复现测试失败，再修复共享入口。
