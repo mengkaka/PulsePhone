@@ -72,7 +72,7 @@ public enum PulsePhoneError: Error, Equatable, Sendable, CustomStringConvertible
         case .partial(let code, _): "Partial result: \(code)"
         case .operationFailed(let code, let message): message ?? code
         case .outcomeUnknown(let commandID, _): "Outcome unknown for \(commandID)"
-        case .cancelled(let commandID): "Cancelled: \(commandID)"
+        case .cancelled(let commandID): "Wait cancelled: \(commandID)"
         case .timedOut(let commandID): "Timed out: \(commandID)"
         case .targetMismatch: "Runtime target mismatch"
         case .incompatibleRuntime: "PulsePhone Runtime is incompatible with this SDK"
@@ -506,9 +506,10 @@ public struct PulsePhoneDevice: Sendable {
                         continuation.resume(with: Result { try operation(scoped) })
                     }
                 }
-            } catch {
-                if Task.isCancelled { throw PulsePhoneError.cancelled(commandID: command) }
-                throw error
+            } catch RuntimeClientError.interrupted {
+                // RuntimeRequestWait.arm rejected this request before its write.
+                // Once armed, shutdown surfaces as transport loss, not cancellation.
+                throw PulsePhoneError.cancelled(commandID: command)
             }
         } onCancel: { token.interrupt() }
     }
@@ -559,7 +560,7 @@ public struct PulsePhoneDevice: Sendable {
                 return PulsePhoneAppInfo(bundleID: bundleID, displayName: object["displayName"]?.stringValue,
                     version: object["version"]?.stringValue, applicationType: applicationType)
             }
-        } catch { throw PulsePhone.map(error) }
+        } catch { throw Self.submissionError(error, commandID: "app.list") }
     }
 
     public func perform(_ action: PulsePhoneAction) async throws -> PulsePhoneOperationResult {
@@ -664,11 +665,21 @@ public struct PulsePhoneDevice: Sendable {
                     annotationSHA256: response.annotation.map { StableBytes.sha256Hex($0.artifact.bytes) }
                 )
             } catch {
-                throw PulsePhone.map(error)
+                throw Self.elementError(error, interruption: interruption)
             }
         }, onCancel: {
             interruption.interrupt()
         })
+    }
+
+    static func elementError(_ error: Error, interruption: RuntimeClientElementSnapshotInterruption) -> PulsePhoneError {
+        let command = "element.snapshot"
+        if case RuntimeClientError.interrupted = error {
+            return interruption.submissionStarted
+                ? .outcomeUnknown(commandID: command, commitState: "unknown")
+                : .cancelled(commandID: command)
+        }
+        return submissionError(error, commandID: command)
     }
 
     public func screenshot() async throws -> PulsePhoneScreenshot {
@@ -687,7 +698,7 @@ public struct PulsePhoneDevice: Sendable {
             _ = try Self.result(response.result, commandID: "screenshot.cli")
             guard let artifact = response.artifact else { throw PulsePhoneSDKError.operationFailed(code: response.result["error"]?.objectValue?["code"]?.stringValue ?? "missingArtifact", message: nil) }
             return PulsePhoneScreenshot(pngData: Data(artifact.bytes), sha256: StableBytes.sha256Hex(artifact.bytes), source: "device", connectionEpoch: response.acknowledgement.connectionEpoch, format: "png")
-        } catch { throw PulsePhone.map(error) }
+        } catch { throw Self.submissionError(error, commandID: "screenshot.cli") }
     }
 
     static func result(_ value: RepositoryJSONObject, commandID: String) throws -> PulsePhoneOperationResult {

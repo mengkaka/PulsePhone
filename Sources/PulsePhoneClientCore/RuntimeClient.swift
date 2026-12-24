@@ -239,12 +239,17 @@ public final class RuntimeClientElementSnapshotInterruption: @unchecked Sendable
     private var deliveryStarted = false
     private var interrupted = false
     private var registration: Registration?
+    fileprivate let requestWait = RuntimeRequestWait()
+    package var submissionStarted: Bool { requestWait.submissionStarted }
 
     public init() {}
 
     public func interrupt() {
         let handler = lock.withLock { () -> (@Sendable () -> Void)? in
             interrupted = true
+            // Shutdown synchronously under the reader's descriptor lease. The
+            // asynchronous cancellation RPC must never touch a recycled FD.
+            requestWait.interrupt()
             guard !deliveryStarted, let registration else { return nil }
             deliveryStarted = true
             return registration.handler
@@ -329,6 +334,8 @@ public struct RuntimeClient: Sendable {
     private let compatibility: RuntimeCompatibilityIdentity
     private let role: RuntimeClientRole
     private var requestWait: RuntimeRequestWait?
+    // Internal synchronization point for the artifact-before-terminal socket test.
+    var onElementAnnotationReceived: (@Sendable () -> Void)?
 
     package func interruptible(_ wait: RuntimeRequestWait) -> Self {
         var oneShot = self
@@ -682,7 +689,8 @@ public struct RuntimeClient: Sendable {
         )
         defer { _ = Darwin.close(descriptor) }
         do {
-            try interruption?.check()
+            try interruption?.requestWait.arm(descriptor)
+            defer { interruption?.requestWait.disarm() }
             try writeRequest(
                 operation: .commandSubmit,
                 body: body,
@@ -690,7 +698,6 @@ public struct RuntimeClient: Sendable {
                 to: descriptor
             )
             let interruptionRegistration = interruption?.register {
-                _ = Darwin.shutdown(descriptor, SHUT_RDWR)
                 try? sendOwnedCancellation(
                     canonicalUDID: canonicalUDID,
                     targetRequestID: requestID,
@@ -732,6 +739,7 @@ public struct RuntimeClient: Sendable {
                         descriptor: transferred,
                         requestID: requestID
                     )
+                    onElementAnnotationReceived?()
                 case .response:
                     guard received.descriptor == nil else {
                         _ = Darwin.close(received.descriptor!)

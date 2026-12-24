@@ -36,7 +36,10 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
                                  ("error", .object(try Self.object([("code", .string(code))])))])
             }
             do { _ = try await device.home(); XCTFail("unexpected success") }
-            catch let error as PulsePhoneError { XCTAssertEqual(error, expected) }
+            catch let error as PulsePhoneError {
+                XCTAssertEqual(error, expected)
+                XCTAssertEqual(error.runtimeMayContinue, ["cancelled", "outcomeUnknown", "timedOut"].contains(error.code))
+            }
         }
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
@@ -46,7 +49,40 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
             }.home()
         }
         do { _ = try await task.value; XCTFail("unexpected success") }
-        catch let error as PulsePhoneError { XCTAssertEqual(error.code, "cancelled") }
+        catch let error as PulsePhoneError {
+            XCTAssertEqual(error.code, "cancelled")
+            XCTAssertTrue(error.runtimeMayContinue) // wait cancellation never grants replay
+        }
+    }
+
+    func testSDKCancellationAfterAdmissionPreservesUnknownOrTerminalWithoutReplay() async throws {
+        let target = try CanonicalUDID(canonicalString: "AAAA")
+        for failure in [RuntimeClientError.closedBeforeResponse, .transportFailure(errno: ECONNRESET), nil] {
+            let accepted = expectation(description: "request accepted")
+            let release = DispatchSemaphore(value: 0)
+            let recorder = RuntimeRequestRecorder()
+            let device = PulsePhoneDevice(testTarget: target) { op, _, body, _, _ in
+                recorder.record(operation: op.rawValue, body: body)
+                accepted.fulfill()
+                XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+                if let failure { throw failure }
+                return try Self.succeededRuntimeResult(value: [])
+            }
+            let task = Task { try await device.home() }
+            await fulfillment(of: [accepted], timeout: 3)
+            task.cancel()
+            release.signal()
+            do {
+                let result = try await task.value
+                XCTAssertNil(failure)
+                XCTAssertEqual(result.commitState, "committed")
+            } catch let error as PulsePhoneError {
+                XCTAssertNotNil(failure)
+                XCTAssertEqual(error, .outcomeUnknown(commandID: "button.home", commitState: "unknown"))
+                XCTAssertTrue(error.runtimeMayContinue)
+            }
+            XCTAssertEqual(recorder.operations, [RuntimeOperationID.commandSubmit.rawValue])
+        }
     }
 
     func testCancellationOwnsOnlyOneWaitAndNeverClosesReusedFD() throws {

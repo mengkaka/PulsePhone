@@ -3,7 +3,7 @@ import Darwin
 import Dispatch
 import Foundation
 import PulsePhoneCLI
-import PulsePhoneClientCore
+@testable import PulsePhoneClientCore
 import PulsePhoneCommandCatalog
 import PulsePhoneDeveloperImageAssets
 import PulsePhoneDeveloperSupportDefinitions
@@ -8030,6 +8030,58 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         XCTAssertNil(launch["value"]?.objectValue?["resolvedRouteID"])
     }
 
+    func testSDKInterruptAfterSocketDispatchDoesNotReplayOrWaitForTerminal() throws {
+        let target = try CanonicalUDID(canonicalString: "SDK-WAIT-\(UUID().uuidString)")
+        let accepted = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let calls = LockedCallCounter()
+        let backend = ProductionRuntimeOperationBackend { request in
+            XCTAssertEqual(request.operation, .commandSubmit)
+            calls.increment()
+            accepted.signal()
+            XCTAssertEqual(release.wait(timeout: .now() + 6), .success)
+            return .failed(code: "deviceDisconnected")
+        }
+        let server = try ProductionRuntimeServer.testing(
+            canonicalUDID: target, developerImageCatalogRevision: "catalog.test",
+            developerImageCatalogHash: String(repeating: "b", count: 64), runtimeEpoch: 31, operationBackend: backend
+        )
+        let stopped = expectation(description: "runtime stopped")
+        DispatchQueue.global().async {
+            defer { stopped.fulfill() }
+            do { try server.run() } catch { XCTFail("server: \(error)") }
+        }
+        defer {
+            release.signal()
+            server.requestStop()
+            wait(for: [stopped], timeout: 3)
+        }
+        try waitForNode(try RuntimeSocketPath.current(for: target).path)
+        let token = RuntimeRequestWait()
+        let client = try RuntimeClient.testing(canonicalAppPath: CanonicalAppPath(
+            canonicalBundlePath: "/Applications/PulsePhone.app"
+        )).interruptible(token)
+        let finished = expectation(description: "reader released before terminal")
+        DispatchQueue.global().async {
+            defer { finished.fulfill() }
+            do {
+                _ = try client.request(operation: .commandSubmit, canonicalUDID: target, body: Self.object([
+                    ("actionID", .string(CanonicalUUID(value: UUID()).canonicalString)),
+                    ("canonicalUDID", .string(target.rawValue)), ("commandID", .string("button.home")),
+                    ("normalizedArguments", .object(try Self.object([]))),
+                ]), activation: .existingOnly)
+                XCTFail("unexpected response")
+            } catch {
+                XCTAssertEqual(PulsePhoneDevice.submissionError(error, commandID: "button.home"),
+                               .outcomeUnknown(commandID: "button.home", commitState: "unknown"))
+            }
+        }
+        XCTAssertEqual(accepted.wait(timeout: .now() + 2), .success)
+        token.interrupt()
+        wait(for: [finished], timeout: 2)
+        XCTAssertEqual(calls.value, 1)
+    }
+
     func testRealSocketHandshakeHealthAndCommandTerminal() throws {
         let target = try CanonicalUDID(canonicalString: "M2031-RUNTIME")
         let catalogHash = String(repeating: "b", count: 64)
@@ -8720,6 +8772,27 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         XCTAssertEqual(response.annotation?.artifact.bytes, png)
         XCTAssertEqual(response.annotation?.snapshotGeneration, 7)
         XCTAssertEqual(response.annotation?.captureSHA256, captureSHA256)
+
+        // Interrupt after consuming the FD, before accepting a terminal frame.
+        let interruption = RuntimeClientElementSnapshotInterruption()
+        var interruptedClient = client
+        interruptedClient.onElementAnnotationReceived = { interruption.interrupt() }
+        XCTAssertThrowsError(try interruptedClient.requestElementSnapshot(
+            canonicalUDID: target,
+            body: Self.object([
+                ("actionID", .string(CanonicalUUID(value: UUID()).canonicalString)),
+                ("canonicalUDID", .string(target.rawValue)),
+                ("commandID", .string("element.snapshot")),
+                ("normalizedArguments", .object(try Self.object([("format", .string("both"))]))),
+            ]),
+            activation: .existingOnly, requestID: CanonicalUUID(value: UUID()),
+            expectsAnnotation: true, interruption: interruption
+        )) { error in
+            XCTAssertEqual(error as? RuntimeClientError, .interrupted)
+            let projected = PulsePhoneDevice.elementError(error, interruption: interruption)
+            XCTAssertEqual(projected, .outcomeUnknown(commandID: "element.snapshot", commitState: "unknown"))
+            XCTAssertTrue(projected.runtimeMayContinue)
+        }
         XCTAssertNil(errors.error)
     }
 
@@ -8952,6 +9025,8 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
             clientErrors.error as? RuntimeClientError,
             .interrupted
         )
+        XCTAssertEqual(PulsePhoneDevice.elementError(try XCTUnwrap(clientErrors.error), interruption: interruption),
+                       .outcomeUnknown(commandID: "element.snapshot", commitState: "unknown"))
         XCTAssertEqual(recorder.commandClientInstanceID, recorder.cancelClientInstanceID)
         XCTAssertEqual(recorder.commandRequestID, requestID)
         XCTAssertEqual(recorder.cancelTargetRequestID, requestID.canonicalString)
