@@ -39,7 +39,7 @@ try annotated.annotationPNGData?.write(to: annotationURL)
 ## Runtime 与 Live
 
 - `openSession()`、`prepare()` 和 `startRecording(.diagnostics)` / `startRecording(.trace)` 使用 `ensureRunning`，可以按需启动同一安装的 Runtime。开始与停止录制应配对。
-- `runtimeStatus()` 和 `stopRecording(_:)` 只访问现有 Runtime（`existingOnly`）。没有可连接的 socket 时，状态返回 `nil`；不要将身份或兼容性失败当成不存在。
+- `runtimeStatus()` 和 `stopRecording(_:)` 只访问现有 Runtime（`existingOnly`）。socket 不存在或拒绝连接时，状态返回 `nil`；不要将身份或兼容性失败当成不存在。
 - `stopRuntimeIfIdle()` 不启动 Runtime，也不接管不兼容的 generation。已停止时返回 `alreadyStopped`，仍忙时不能强停。`session.close()` 只清理自身资源，不负责停止共享 Runtime。
 
 `PulsePhoneSession` 的连续输入仅接受本 session 的 attachment、connection epoch、geometry revision 和 stream cleanup；它不会监听宿主键盘或申请 TCC。
