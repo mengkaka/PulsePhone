@@ -16,7 +16,7 @@
 
 ## 1. 文档定位
 
-PulsePhone TRD 是一个逻辑文档域，由本总览、规范术语和九个专题章节组成。本文件负责架构入口、全局不变量、章节职责、Agent 阅读路由和变更门槛；精确工程合同由对应专题章节唯一持有。
+PulsePhone TRD 是一个逻辑文档域，由本总览、规范术语和十个专题章节组成。本文件负责架构入口、全局不变量、章节职责、Agent 阅读路由和变更门槛；精确工程合同由对应专题章节唯一持有。
 
 ```text
 pulsephone-ecosystem-architecture.md
@@ -33,7 +33,7 @@ pulsephone-trd.md
        +-------------+-------------+
        |             |             |
        v             v             v
-TRD 00...09      registries     schemas/fixtures
+TRD 00...10      registries     schemas/fixtures
        |             |             |
        +-------------+-------------+
                      |
@@ -158,9 +158,9 @@ StreamSession
 | [TRD 07 - Artifact、可观察性与安全](pulsephone-trd/07-artifacts-observability-and-security.md) | 29～34 | PNG ArtifactFD、host path/cache、日志、结果/错误、hard cap、安全与隐私 |
 | [TRD 08 - 交付与验证](pulsephone-trd/08-delivery-and-verification.md) | 35～42 | 分发、许可证、release gate、性能、目录、实施与验证矩阵 |
 | [TRD 09 - Current-Viewport Element Snapshot](pulsephone-trd/09-element-current-viewport.md) | 43～48 | SnapshotFrame、capture provider、并行视觉 analyzer、融合/矫正、结果与生命周期 |
-| [TRD 10 - Public SDK](pulsephone-trd/10-public-sdk.md) | 49～53 | 公共 Swift SDK、外部宿主定位、Runtime 身份、并发与 CLI/GUI 入口约束 |
+| [TRD 10 - Public SDK](pulsephone-trd/10-public-sdk.md) | 49～55 | 公共 Swift SDK、外部宿主定位、Runtime 身份、并发与 CLI/GUI 入口约束 |
 
-全局节号 1～48 在整个 TRD 文档域内唯一。专题章节之间可以引用节号，但不能复制另一个章节拥有的精确规则。
+全局节号 1～55 在整个 TRD 文档域内唯一。专题章节之间可以引用节号，但不能复制另一个章节拥有的精确规则。
 
 ## 全局不变量
 
