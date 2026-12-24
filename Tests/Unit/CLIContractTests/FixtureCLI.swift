@@ -2,7 +2,7 @@ import PulsePhoneCLI
 import PulsePhoneClientCore
 import PulsePhoneDeveloperImageAssets
 import PulsePhoneLogging
-import PulsePhoneSDK
+@testable import PulsePhoneSDK
 import PulsePhoneSharedDefinitions
 
 func fixtureCLI(

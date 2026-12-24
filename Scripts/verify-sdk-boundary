@@ -60,7 +60,7 @@ def check(targets, read=lambda path: (ROOT / path).read_text()):
                 for module, symbol in IMPORT.findall(text):
                     if module in STATIC and symbol not in STATIC[module]:
                         yield f'{path}: non-presentation import {module}.{symbol}'
-                if re.search(r'\b(?:testTarget|fixture)\s*:|\.\s*request\s*\(|"normalizedArguments"', text):
+                if re.search(r'@testable\b|\b(?:testTarget|fixture)\s*:|\.\s*request\s*\(|"normalizedArguments"', text):
                     yield f'{path}: test injection or raw request inside adapter'
             # Definitions/implementations themselves are below the cut. The
             # selective imports above restrict which of those APIs can escape.
@@ -84,10 +84,21 @@ def verify_routes():
             if token not in text:
                 yield f'{path}: missing production route {token}'
     for path in (ROOT / 'Sources' / SDK).glob('**/*.swift'):
-        text = path.read_text()
-        for signature in re.findall(r'\b(?:public|package)\s+(?:static\s+)?func\s+[^{]+', text):
-            if re.search(r'\b(?:RuntimeOperationID|RuntimeClient|ProductionRuntimeLiveSession|USBDeviceDiscovery|LocalDeviceQueries)\b|\bsubmit\s*\(\s*commandID:', signature):
-                yield f'{path.name}: raw transport escaped SDK: {signature.strip()}'
+        for signature in raw_api(path.read_text()):
+            yield f'{path.name}: raw transport escaped SDK: {signature}'
+
+
+def raw_api(text):
+    # Returned terminal JSON and inbound event callbacks are package-only
+    # projections, not arbitrary request inputs. Check initializers and stored
+    # handles as well as functions, including multiline parameter lists.
+    declarations = r'\b(?:public|package)\s+(?:static\s+)?(?:(?:func\s+|init\b)[^{]+|(?:var|let|typealias)\s+[^\n{]+)'
+    for signature in re.findall(declarations, text):
+        if (re.search(r'\b(?:RuntimeOperationID|RuntimeClientActivation|RuntimeClient|ProductionRuntimeLiveSession|USBDeviceDiscovery|LocalDeviceQueries)\b', signature)
+                or re.search(r'\b(?:operation|rawArguments|normalizedArguments)\s*:|\bbody\s*:(?!\s*\()', signature)
+                or re.search(r'\bsubmit\s*\(\s*commandID:|:\s*RepositoryJSON(?:Object|Value)\b', signature)
+                or (signature.startswith('public') and re.search(r'\b(?:RepositoryJSON\w+|RuntimeClient\w+|RuntimeWire\w+)\b', signature))):
+            yield signature.strip()
 
 
 def verify_guard():
@@ -98,9 +109,20 @@ def verify_guard():
     for target, snippet in [('PulsePhoneCLI', 'import PulsePhoneClientCore'),
                             ('PulsePhoneGUI', 'import struct PulsePhoneClientCore.RuntimeClient'),
                             ('PulsePhoneExecutable', 'device.request(operation: op)'),
+                            ('PulsePhoneCLI', '@testable import PulsePhoneSDK'),
                             ('Utility', 'let transport = ProductionCommandSubmissionRuntime()')]:
         if not list(check(graph, lambda path: snippet if path.parent.name == target else '')):
             yield f'{target}: negative control not detected'
+
+    for snippet in ['package init(client: RuntimeClient)', 'package var live: ProductionRuntimeLiveSession',
+                    'package func dispatch(operation: String, body: RepositoryJSONObject)',
+                    'package func send(_ value: RepositoryJSONObject)', 'public func result() -> RepositoryJSONObject']:
+        if not list(raw_api(snippet)):
+            yield f'raw SDK signature not detected: {snippet}'
+    for snippet in ['package func perform(_ action: DeviceAction) throws -> RepositoryJSONObject',
+                    'public func withKeyboard(_ body: (Set<UInt16>) throws -> Void) throws']:
+        if list(raw_api(snippet)):
+            yield f'typed API misclassified as request injection: {snippet}'
 
 
 if __name__ == '__main__':

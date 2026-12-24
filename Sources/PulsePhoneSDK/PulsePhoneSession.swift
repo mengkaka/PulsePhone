@@ -148,7 +148,7 @@ package enum LiveFrame: Sendable {
         case .keyboard: "pressedSet"
         }
     }
-    package func payload() throws -> RepositoryJSONObject {
+    func payload() throws -> RepositoryJSONObject {
         switch self {
         case let .pointer(_, edge, geometry, x, y):
             try object([("edge", .string(edge)), ("expectedConnectionEpoch", .number(.uint64(geometry.expectedConnectionEpoch))),

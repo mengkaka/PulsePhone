@@ -438,7 +438,7 @@ package struct PulsePhoneDiscovery: Sendable {
         self.queries = LocalDeviceQueries(discovery: discovery)
     }
 
-    package init(fixture: LocalDeviceQueries) {
+    init(fixture: LocalDeviceQueries) {
         installation = nil
         queries = fixture
         discovery = nil
@@ -469,7 +469,7 @@ public struct PulsePhoneDevice: Sendable {
     let canonicalUDID: CanonicalUDID
     private let phone: PulsePhone?
     let progress: RuntimeClientPreparationProgressHandler?
-    package typealias Fixture = @Sendable (RuntimeOperationID, CanonicalUDID, RepositoryJSONObject, RuntimeClientActivation, CanonicalUUID) throws -> RepositoryJSONObject
+    typealias Fixture = @Sendable (RuntimeOperationID, CanonicalUDID, RepositoryJSONObject, RuntimeClientActivation, CanonicalUUID) throws -> RepositoryJSONObject
     let fixture: Fixture?
     private var wait: RuntimeRequestWait?
 
@@ -481,7 +481,7 @@ public struct PulsePhoneDevice: Sendable {
         self.fixture = nil
     }
 
-    package init(testTarget: CanonicalUDID, fixture: @escaping Fixture) {
+    init(testTarget: CanonicalUDID, fixture: @escaping Fixture) {
         udid = testTarget.rawValue
         canonicalUDID = testTarget
         self.fixture = fixture

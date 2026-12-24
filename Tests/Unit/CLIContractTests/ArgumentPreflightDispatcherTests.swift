@@ -1,4 +1,4 @@
-import PulsePhoneSDK
+@testable import PulsePhoneSDK
 import Foundation
 import PulsePhoneCLI
 @testable import PulsePhoneClientCore
@@ -127,6 +127,20 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         let end = try await device.stopRecording(.diagnostics)
         XCTAssertEqual(start.id, end.id)
         XCTAssertEqual(end.completeness, "complete")
+    }
+
+    func testSDKProductAdaptersCannotSupplyRoutesOrRequestFields() throws {
+        for name in ["command.submit", "runtime.stopIfIdle", "stream.open", "runtime.recordLocalAction"] {
+            XCTAssertNil(DeviceAction.Kind(rawValue: name))
+            XCTAssertThrowsError(try LiveAction(toolbar: name, inputs: [:]))
+        }
+        for key in ["canonicalUDID", "commandID", "operation", "body", "normalizedArguments"] {
+            XCTAssertThrowsError(try DeviceAction(.home, [key: "injected"]))
+            XCTAssertThrowsError(try LiveAction(toolbar: "button.home", inputs: [key: "injected"]))
+        }
+        let keyboard = try LiveAction(toolbar: "gui.softwareKeyboard.toggle",
+                                      inputs: ["windowID": "window", "operation": "injected"])
+        XCTAssertEqual(keyboard.arguments, ["windowID": "window"])
     }
 
     func testSDKAndProductionDispatcherUseSameDeviceActions() async throws {

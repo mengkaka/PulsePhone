@@ -1,4 +1,4 @@
-import PulsePhoneSDK
+@testable import PulsePhoneSDK
 import Foundation
 import PulsePhoneCLI
 @testable import PulsePhoneClientCore

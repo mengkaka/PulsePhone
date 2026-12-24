@@ -28,7 +28,7 @@ package final class ProductionRuntimeStopBackend: RuntimeStopBackend,
     private var recoveryManifest: HelperStateManifest?
     private var shutdownDeadline: MonotonicInstant?
 
-    package init(
+    init(
         runtimeClient: RuntimeClient,
         runtimeExecutablePath: String,
         processSystem: any VerifiedRecoveryProcessSystem =

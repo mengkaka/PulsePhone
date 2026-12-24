@@ -1,4 +1,4 @@
-import PulsePhoneSDK
+@testable import PulsePhoneSDK
 import AppKit
 import Darwin
 import Dispatch

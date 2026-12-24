@@ -13,7 +13,7 @@ package struct LiveScreenshotAudit: Sendable {
         self.outcome = outcome
     }
 
-    package func body(clientInstanceID: CanonicalUUID) throws -> RepositoryJSONObject {
+    func body(clientInstanceID: CanonicalUUID) throws -> RepositoryJSONObject {
         let payload = try object(outcome.map { [("outcome", .string($0.rawValue))] } ?? [])
         return try object([
             ("actionID", .string(actionID.canonicalString)), ("canonicalUDID", .string(target.rawValue)),
