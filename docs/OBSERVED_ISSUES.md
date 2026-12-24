@@ -72,6 +72,7 @@
 | `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `resolved` | 2026-12-23，双屏 Live 开关均捕获活动屏，外屏冷、热启动通过；原单次超时未复现 |
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `resolved` | 2026-12-23，保留左上角与边界裁限回归通过；用户确认折叠不再跳回居中 |
 | `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
+| `OBS-049` | SDK 取消等待掩盖已提交请求的未知结果 | Medium | `investigating` | TRD 10 §3；受理后断连与取消竞态已复现 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1708,3 +1709,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 2026-12-23 同一计算器、方向锁关闭，物理转至内屏 `rot0`。PulsePhone 与 Xcode 分别单次 right，前后及 2 s 后活动屏均 `rot0`，截图均与 OBS-045 正竖向哈希一致。PulsePhone `rotateResponseOrientation` 和 `currentDisplayOrientation` 均为 portrait，3 次采样（279 ms），`displayOrientationChanged=false`、`visibleOrientationConfirmed=false`、`outcomeKnown=false`。Xcode `orientation get/rotate` 报机身 faceUp，`info displays` 报活动屏 rot0。两次平放对照的活动屏方向与可见效果一致，未发现 PulsePhone 误报；不将机身姿态和屏幕方向作字面比较。
 - 2026-12-23 同包同窗口，展开直立、未锁方向，Xcode `orientation get` 在各次请求前后报 landscapeLeft，活动内屏 rot0。分别右转均回执 portrait；随后左转 PulsePhone 回执 landscapeLeft，Xcode 为 portraitUpsideDown。独立 Helper 新连接首次左转也返回 portraitUpsideDown，另一新连接左、右分别返回 landscapeRight、portraitUpsideDown，故不能仅归因于连接复用。打包 CLI 上一回执为 landscapeLeft 时单次左转返回 portraitUpsideDown，与 Xcode 一致；反向操作返回 landscapeLeft。回执序列符合相对旋转，不能仅按相同显示方向推定相同请求起点，未证明系统内部状态的作用域。
 - 两端各次前后及 2 s 后内屏均 rot0、外屏 inactive，Live sourceEpoch 3 持续出帧，无新画幅切换。打包 CLI 每次 3 次查询，均 `unchanged`，未用回执改写屏幕方向。直立基线、对齐后的左转与恢复截图均 2007×2853、SHA-256 `e2cf52e7428f43852c2067f387ec08c7ef9c852b31d3f9b5481474b553dc2125`。`TestBackendRotateMatchesLegacyConfirmationContract` 通过。物理旋转可达 rot0/90/180；不推断其他 App 或方向。若同等条件下 Xcode 可转但产品不可转、或产品误报，再打开。
+
+## OBS-049：SDK 取消等待掩盖已提交请求的未知结果
+
+- 2026-12-24，`investigating`，Medium，TRD 10 §3。`8bfa35a` 上 `testSDKCancellationAfterAdmissionPreservesUnknownOrTerminalWithoutReplay` 的两项断言失败：fixture 受理后取消 Task，EOF 和 ECONNRESET 都被 `waiting` 依据 Task 标志改写为 `cancelled`。不代表手机已取消。
+- 下一步：按提交边界保留终态和未知结果，回归发送前取消、受理后丢响应、无重放、元素 annotation 与 owned cancellation，并保持 CLI 中断投影。

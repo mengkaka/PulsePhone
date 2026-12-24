@@ -22,7 +22,7 @@
 - 准备和元素快照的进度通过 `prepare(onProgress:)` / `elementSnapshot(format:onProgress:)` 回调投影，不把终端文本作为协议。
 - `elementSnapshot` 返回结构化 canonical JSON、capture digest、像素尺寸和 snapshot generation；请求 `format: .png` 时另外返回受 Runtime 校验的 annotation PNG。SDK 不暴露 Wire、FD 或 Runtime response 类型。
 - 截图的 `connectionEpoch` 是可选元数据：当前 screenshot artifact 只在 Runtime response 的 acknowledgement 或 artifact 中提供可证明值时填充；无法证明时保持 `nil`，不得从本地时间或请求 ID 推断。
-- 取消只表示调用方停止等待；若 Runtime 已接受或可能仍执行，SDK 返回 `cancelled` 或 `outcomeUnknown`，不得宣称设备操作已取消或自动重放未知结果。元素快照取消会触发 owned interruption/cancellation，已收到的 annotation 不改变终态判断。
+- 取消只表示调用方停止等待；发送前中断可返回 `cancelled`，发出请求后若因取消等待或断连丢失终态，提交类调用返回 `outcomeUnknown`；等待超时保留 `timedOut`。已取得的有效终态按原结果投影，不被 Task 取消覆盖。`cancelled`（含 Runtime 返回的 interrupted）、`timedOut` 和 `outcomeUnknown` 均保守标记 `runtimeMayContinue=true`，不是执行或取消证明，不得自动重放。元素快照中断触发 owned cancellation；已收到的 annotation 不是成功终态。
 - deadline、transport failure、确定失败、目标断连、兼容性失败和 cleanup failure 必须可判别；错误包含稳定 code 和必要安全消息。
 
 ## 4. 元素、进度与 Live 投影
@@ -55,5 +55,5 @@ SDK 运行时复用已安装 app bundle；开发包路径定位与 packaged app 
 ## 7. 当前迁移实现约束
 
 - CLI/GUI 可保留参数、文本、AppKit、视频、原子文件和静态目录依赖，但所有设备发现、status、prepare、单次 action、截图、元素、stop、诊断/trace 和 Live stream 均必须从 `PulsePhoneSDK` facade 进入。
-- `PulsePhoneSDK` 内部在显式 bundle 绑定时校验主程序、Runtime、direct/core helpers、代码签名、contract catalog 和文件身份；每次连接在握手前校验 selected bundle 的文件身份，并在握手后通过 `LOCAL_PEERPID`/`proc_pidpath` 证明 Runtime peer 是同 bundle helper。
-- GUI 的高频输入仍是包内适配：公共 session 只投影 attachment/geometry/ownership，生产 GUI 才能写本地 screenshot audit；外部消费者不能构造任意 operation/body。
+- `PulsePhoneSDK` 内部在显式 bundle 绑定时校验主程序、Runtime、direct/core helpers、代码签名、contract catalog 和文件身份；每次连接在握手前校验 selected bundle 的文件身份，并在发送 hello 前通过 `LOCAL_PEERPID`/`proc_pidpath` 证明 Runtime peer 是同 bundle helper。
+- GUI 的高频输入仍是包内适配：公共 session 提供 attachment、状态事件、强类型操作和受 geometry/ownership 约束的输入，生产 GUI 才能写本地 screenshot audit；外部消费者不能构造任意 operation/body。
