@@ -19,6 +19,9 @@
 ## 3. 结果、超时与取消
 
 - 单次操作返回强类型业务结果；坐标、线性手势、旋转方向、文本和 IPA 路径在 SDK 边界复用既有 schema 做 canonical normalization，非法输入在发出 Runtime 请求前返回稳定错误码；截图返回 PNG bytes、`format`（当前为 `png`）、sha256、source 和 connection epoch 元数据。
+- SDK 坐标按 Double 的最短十进制表示展开负指数，仍由原 schema 校验至多 18 位小数；不得舍入超精度输入到屏幕边缘，也不改变 CLI 词法。
+- `stopRuntimeIfIdle()` 在确认停止后返回 `stopped/committed`；没有目标需要停止时返回 `alreadyStopped/notCommitted`，均为成功。CLI 仍使用原 stop 输出合同。
+- CLI 的发现与执行错误统一按既有 registry 投影：不安全路径为 `unsafeHostPath`，缺失安装组件为 `runtimeFailed`，不兼容为 `incompatibleRuntime`，目标不符为 `protocolViolation`，等待取消为 `interrupted`。不透传 SDK 异常描述。
 - 准备和元素快照的进度通过 `prepare(onProgress:)` / `elementSnapshot(format:onProgress:)` 回调投影，不把终端文本作为协议。
 - `elementSnapshot` 返回结构化 canonical JSON、capture digest、像素尺寸和 snapshot generation；请求 `format: .png` 时另外返回受 Runtime 校验的 annotation PNG。SDK 不暴露 Wire、FD 或 Runtime response 类型。
 - 截图的 `connectionEpoch` 是可选元数据：当前 screenshot artifact 只在 Runtime response 的 acknowledgement 或 artifact 中提供可证明值时填充；无法证明时保持 `nil`，不得从本地时间或请求 ID 推断。
