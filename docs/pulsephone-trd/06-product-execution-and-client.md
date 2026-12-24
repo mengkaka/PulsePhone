@@ -483,6 +483,8 @@ open/send/close/cancel失败必须保留typed stage并回到可再次开始gestu
 
 单内建屏保留 `mainTouchscreen` 快路径。多内建屏的显示方向和尺寸不能唯一确定 HID 服务，Helper 在每次 normalTouch 或 pointer 开流时读取当前 Universal HID `connectedServices`，与活动内建屏清单按 `displayUUID == uniqueId` 唯一匹配内建 touchscreen（usage page 13、usage 4）。用本次投影的 logicalWidth、logicalHeight、orientation 核对活动屏，不再投影。该目标校验不要求 Runtime 每次另发 geometry OneShot。身份缺失、歧义、查询失败或几何冲突均在第一帧前拒绝，不猜服务号、不回退主屏。仅在手势内固定本次 `_ServiceID`，包括 end、cancel、异常释放；换屏不可迁移旧手势。屏幕标识不出 Helper、不落盘。若同尺寸反转未触发视频格式变化，Live 开流因 capabilityUnavailable 被拒后丢弃旧输入，复用当前 capture activation 有界刷新几何，绝不自动重放。回归须包含乱序服务与非固定 ID、缺失/重复匹配、同尺寸反转、换屏后释放原目标以及单屏兼容。
 
+Indigo digitizer 的 `target` 与 Universal HID 的 `_ServiceID` 属于不同命名空间。单内建屏保留 `mainScreen`（0）；多内建屏复用开流时核对几何的同一活动内建屏，取其在内建屏清单中唯一的 `displayId`（`display1` 至 `display10`，数值 1…10），不得按 primary、数组下标或服务号推算。目标缺失、越界或歧义时，在明确边缘的 begin 发送前以 `capabilityUnavailable` 拒绝，不回退至主屏，不影响已匹配的普通触控。每个手势固定该目标直至 end、cancel 或异常释放；新手势重新选择。回归须核对实际编码的 target 和换屏后的释放路径。
+
 edge classification只在visual canvas begin时发生。edge=`none`的tap/drag/pointer使用generation-scoped Universal HID 的活动屏触控服务；明确edge使用Indigo digitizer。edge point按上表投影，visual edge label也投影到canonical portrait edge：
 
 | orientation | visual top/right/bottom/left -> canonical edge |

@@ -41,7 +41,7 @@ deferred -> ready -> verifying
 
 | ID | 暂缓验证 | 范围 | 状态 | 激活条件 |
 | --- | --- | --- | --- | --- |
-| `DV-001` | Apple notarization与外部分发凭据 | Optional High-Assurance / external distribution | `verified` | 0.2.5 build 1 已完成本轮签名、公证、staple、Gatekeeper与归档/全局安装一致性；未来candidate须重新验证 |
+| `DV-001` | Apple notarization与外部分发凭据 | Optional High-Assurance / external distribution | `verified` | 0.2.5 build 2 已通过签名、公证、staple、Gatekeeper、归档与 GitHub 下载一致性验证；未来candidate须重新验证 |
 | `DV-002` | clean macOS、可搬移安装与无开发环境运行 | Optional High-Assurance | `deferred` | 提供可重置clean macOS 14 arm64主机或VM |
 | `DV-003` | 两台并发USB iPhone与错目标安全矩阵 | Optional High-Assurance / target safety extension | `deferred` | 至少两台设备可稳定同时连接并允许执行受控多设备场景 |
 | `DV-004` | legacy、iOS 17.x与broad OS exact-build矩阵 | Optional High-Assurance / compatibility extension | `deferred` | 对应设备在执行窗口可用；broad claim具备固定lower/intermediate/upper slots |
@@ -61,6 +61,7 @@ deferred -> ready -> verifying
 | `DV-018` | 0.2.4全局生产包在iOS18.7.8的前台覆盖安装与Lock补验 | Exact candidate device acceptance | `deferred` | 00008101-000928EC3E38001E重新出现在USB列表且可运行ENV Probe |
 | `DV-019` | 高位ECID设备在正式包上的`device prepare` | Extended device validation | `deferred` | 提供一台`UniqueChipID`高位（无符号值不小于2^63）的iOS 17+ USB设备 |
 | `DV-020` | iPad目标兼容矩阵：`devices`、显式`--udid`与全部Product Action | Target compatibility / device class extension | `deferred` | 提供一台可解锁并通过USB连接的iPad，并记录exact model/productType与iPadOS build |
+| `DV-021` | Duo 折叠外屏与切屏后 Live 边缘手势 | Extended device validation | `verified` | 2026-12-24，用户确认同一 Live 内展开、折叠、再展开及普通触控均通过 |
 
 ## 4. 暂缓项
 
@@ -79,6 +80,9 @@ deferred -> ready -> verifying
 
 - 2026-12-23 外部分发复验：`v0.2.5` build 1，source `c5302b8840c7f0ea85771e6a12e9948556ac7d87`，macOS arm64，ZIP SHA-256 `7f2f31138eb28896f26298ba7d7d4d8270a0d875db0aeaa097c4bfbd4b1c7926`，Apple submission `309dd430-648e-4aa2-9a3c-abdef91a4a41` Accepted。4 个 Developer ID 签名、时间戳、hardened runtime、staple 和 Gatekeeper 通过；解压与全局安装分别对照签名 staging 的 140 个节点，内容和权限一致。GitHub Latest 的 ZIP 和校验文件下载后与本机逐字节相同。
 - 同一源码 `make check` 320.61 s（Swift 主轮 1112 通过、5 跳过），产品入口与性能测试共享一次冷构建，检查前后的正式计数及 staging 抽检文件不变。独立正式候选通过 44 项入口及 Runtime health。全局 0.2.5 (1) 在 Duo iOS 27.3 (24C69) 验证设备信息、外屏 1398×2034 PNG、开发镜像 ready 和 Runtime 停止；不替代 OBS-044～047 的开发包交互验收，不扩大到 iPad、clean host 或完整高保障矩阵。证据：`build/evidence/release-0.2.5-build1/` 内 `check.log`、`before.sha256`、`preflight.json`、`notary.json`、`result.json`、`archive-validation.log`、`installed-validation.log`、`device-smoke.json` 和 `github.json`。
+
+- 2026-12-24 外部分发复验：`v0.2.5-build2`，source `59edef0457466e567b1bb40458210627554c91cc`，macOS arm64，ZIP SHA-256 `24968b427cd630bc0b95c5d1301f22da58b3927171b3193aa38fd48144de8884`。Apple submission `3893b51a-e1f0-46ce-84fe-3b6b3704c9dd` Accepted。4 个 Developer ID 签名、时间戳、hardened runtime、staple 和 Gatekeeper 通过；解压后 140 个节点的内容和权限与签名 staging 一致。已核对 GitHub Latest、远端 tag 指向和附件摘要，回下载 ZIP 及 `.sha256` 与本地逐字节一致，保留原 `v0.2.5`。
+- 同一源码 `make build` 与 `make check` 通过（5 项条件性测试跳过）；正式候选与签名归档解压后均通过 44 项入口和 Runtime health。证据：`build/evidence/release-0.2.5-build2/` 下 `check.log`、`preflight.json`、`notary.json`、`result.json`、`archive-validation.log`、`signed-product-matrix.log`、`signed-runtime-health.log`、`github.json`、`download/`。未覆盖本机全局安装；Duo 手势实测见 DV-021，仅针对开发包，不计为正式包真机验证。
 
 ### DV-002 clean macOS、可搬移安装与无开发环境运行
 
@@ -299,3 +303,9 @@ Default Product Delivery的上一阶段实施台账已经封存。本文所有�
 - 已有但不替代的证据：源码级回归（`AvailabilityTests`、`DeviceTargetSelectionTests`、`LocalDeviceQueryTests`）只证明compatibility evaluator接受iPad、默认选择不选iPad、显式`--udid`可以绑定iPad；它们不构成任何iPad上的command evidence。
 - 已知边界：performance evidence schema固定`deviceClass`为`iPhone`，iPad live session的性能证据当前不可表达；`ReleaseCandidateInput.configuration.v1.json`与全部released capability继续只声明`iPhone`。
 - 恢复条件/步骤：提供一台可解锁的USB iPad，记录exact model/productType与iPadOS build，核对`version`与exact candidate后执行上述矩阵，保存envelope、source与hash。每项Product Action按结果记录为`verified`，失败则保存可信证据、创建或关联OBS并改为`convertedToIssue`。验证通过前，README、PRD和任何发布声明不得写成“支持iPad”。
+
+### DV-021 Duo 折叠外屏与切屏后 Live 边缘手势
+
+- 2026-12-24，`verified`。关联 OBS-049、TRD 06 §27.1.4。USB iPhone Duo，iOS 27.3 (24C69)；main `a7da02e4c0e1980f5366c9b10f3c10f124820262`（含修复 `a167b3f`），`make dev-live` 本地开发包，appContentHash `9543e1edb4c13d9143026e93e19b4c084e50763635335bf2f1812a7961d99ca6`。
+- 用户在同一 Live 窗口人工验收并明确反馈“全部通过”：展开内屏和折叠外屏均能从底边上滑返回主屏幕、上滑停顿进入多任务；折叠后再次展开，无需重启 Live，手势仍有效；普通触控正常。
+- `liveReady` 与本地包哈希核对一致。可见效果依据用户反馈，本轮未另采集折叠截图；OBS-049 中的截图仅对应此前展开测试。此记录不代表全局安装包或正式发布验收。

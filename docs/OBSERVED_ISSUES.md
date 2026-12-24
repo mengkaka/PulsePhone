@@ -72,9 +72,17 @@
 | `OBS-046` | 展开时截图全黑且 Element 返回空结果 | High | `resolved` | 2026-12-23，双屏 Live 开关均捕获活动屏，外屏冷、热启动通过；原单次超时未复现 |
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `resolved` | 2026-12-23，保留左上角与边界裁限回归通过；用户确认折叠不再跳回居中 |
 | `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
-| `OBS-049` | SDK 取消等待掩盖已提交请求的未知结果 | Medium | `resolved` | `eaa7f85`；已提交后丢失终态不再降为等待取消 |
-| `OBS-050` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `resolved` | `7722389`；真实副本、替换与跨安装 peer 验证通过 |
+| `OBS-049` | Duo 展开时 Live 底部边缘上滑无效 | Medium | `resolved` | 2026-12-24，`a167b3f` 集成检查通过；展开、折叠、再展开真机验收通过（DV-021） |
+| `OBS-050` | 中文环境下开发与打包脚本无法解析进程快照 | Medium | `resolved` | 2026-12-24，`fa470a0` 中文构建、Duo Live 启动与进程保护回归通过 |
 | `OBS-051` | SDK 冷启动收到无效 Live epoch 时丢失错误分类 | Low | `resolved` | `51ca457`；无效 attachment 明确拒绝，原目标外部冷启动成功 |
+| `OBS-052` | 公共 Live pointer 首次几何未建立 | High | `resolved` | `f443ff8`；首次触摸由 Runtime 确认显示几何，不依赖 GUI 预热 |
+| `OBS-053` | 准备请求在 hello 阶段无法取消且无上限 | High | `resolved` | `632dc60`；连接和握手可中断，独立限制握手等待 |
+| `OBS-054` | 损坏的 Runtime 回复丢失未知结果分类 | Medium | `resolved` | `632dc60`；业务提交后损坏回复投影为 outcomeUnknown |
+| `OBS-055` | CLI 将 SDK 失败降为 internalFailure | Medium | `resolved` | `44eb8db`；保留公开错误类别与退出码 |
+| `OBS-056` | SDK 小坐标被科学计数法误拒 | Medium | `resolved` | `44eb8db`；展开负指数，保留十进制精度限制 |
+| `OBS-057` | 已停止 Runtime 的 SDK 结果误报本次提交 | Low | `resolved` | `44eb8db`；重复停止返回 alreadyStopped / notCommitted |
+| `OBS-058` | SDK 取消等待掩盖已提交请求的未知结果 | Medium | `resolved` | `eaa7f85`；已提交后丢失终态不再降为等待取消 |
+| `OBS-059` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `resolved` | `7722389`；真实副本、替换与跨安装 peer 验证通过 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1712,19 +1720,25 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 2026-12-23 同包同窗口，展开直立、未锁方向，Xcode `orientation get` 在各次请求前后报 landscapeLeft，活动内屏 rot0。分别右转均回执 portrait；随后左转 PulsePhone 回执 landscapeLeft，Xcode 为 portraitUpsideDown。独立 Helper 新连接首次左转也返回 portraitUpsideDown，另一新连接左、右分别返回 landscapeRight、portraitUpsideDown，故不能仅归因于连接复用。打包 CLI 上一回执为 landscapeLeft 时单次左转返回 portraitUpsideDown，与 Xcode 一致；反向操作返回 landscapeLeft。回执序列符合相对旋转，不能仅按相同显示方向推定相同请求起点，未证明系统内部状态的作用域。
 - 两端各次前后及 2 s 后内屏均 rot0、外屏 inactive，Live sourceEpoch 3 持续出帧，无新画幅切换。打包 CLI 每次 3 次查询，均 `unchanged`，未用回执改写屏幕方向。直立基线、对齐后的左转与恢复截图均 2007×2853、SHA-256 `e2cf52e7428f43852c2067f387ec08c7ef9c852b31d3f9b5481474b553dc2125`。`TestBackendRotateMatchesLegacyConfirmationContract` 通过。物理旋转可达 rot0/90/180；不推断其他 App 或方向。若同等条件下 Xcode 可转但产品不可转、或产品误报，再打开。
 
-## OBS-049：SDK 取消等待掩盖已提交请求的未知结果
+## OBS-049：Duo 展开时 Live 底部边缘上滑无效
 
-- 2026-12-24，`resolved`，Medium，TRD 10 §3。`8bfa35a` 上门控 fixture 受理后取消 Task，EOF 和 ECONNRESET 都被 `waiting` 根据 Task 标志改写成 `cancelled`。`eaa7f85` 只把写前中断投影为等待取消；提交后失联为 `outcomeUnknown`，保留已取得的有效终态。元素快照按写入边界判断中断，不在异步取消 RPC 中操作借用的 FD。
-- `51ca457` 本分支定向 `make quick` 批次 194 项通过（SDK、CLI、GUI、Runtime、HostPaths；本地 `.pulsephone-local/review-filter`、`review-batch.log`）。含预取消零调用、受理后取消与丢响应单次派发、真实 socket 中断、接收 annotation 后中断、owned cancellation 与 CLI 信号回归。`make verify-structure` 通过；外部编译负例不能取得 client、fixture、control 或原始提交入口。
+- 状态：`resolved`，Medium，2026-12-24。合同：PRD §8.4、Live 活动屏要求，TRD 01 §7.3、05 input service、06 §27.1.4。全局 0.2.5 (1) `c5302b8` 与 `a64f975` 产品代码相同。
+- 根因：Helper 对所有边缘帧固定发送 Indigo `mainScreen`，展开后 primary 外屏并非 active 内屏。iOS 27.3 (24C69) 展开横屏计算器，直接请求仅换 target，0、1 各两次无效，2 三次成功。`a64f975` 临时实验包 `e3551b87…91cdf` 同一 Live 窗口交叉验证 0→2→2→0，分别停留、退出、退出、停留；每组 canonical edge=4，坐标和发送结果一致。Xcode 27.3 DigitizerTarget 枚举范围 0…10，非 HID 服务号。
+- 合同 `4bda657`，实现 `a167b3f`。复用开流时已验证的活动屏清单，区分 HID 服务号和 Indigo 目标，手势直到释放固定同一目标。旧实现新测试首帧实测为 0；修复后 `make quick` 定向 12 项及 `go test -race ./internal/coredevice -count=1` 通过，涵盖实际 XPC 编码、换屏后释放、下一手势重选、无效目标隔离与单屏快路径。
+- 同日 `make dev-live` 开发包 appContentHash `589f77756587c7cc578e542618a9d1ce7e4ba3ac83dd55cbf5766d2ef5372ad8`，同一展开 Duo、同一 post-capture Helper。Live 533×465 内从 (267,409) 拖至 (267,190)，两次均从计算器回到 App 资源库，期间点击图标重开计算器成功。设备截图 2853×2007，按顺序 SHA-256：`96355ce4e9ce1dac863e6db31cef6def4383818d5fc8b816d27f146007a65658` → `7a89510f89fd4f9c9f27bdc370eaf56450a4e723dd12bfe7120076fe9f0ff8ba` → `6b892b8ee4eef3c32837435a18ca10fefd5358dbd6ec25fee886a9c8189deb4e` → `e9a8ce600a05e4aabe6d79a98a4d4b81f0de28469207a1f5944bce42e2653cd2`。折叠与换屏额外实测见 DV-021；未发布。
+- `9721dde` 在 main 通过 `make build`、`make check`（GUI 230 项通过，RuntimeBootstrap 5 项需额外候选/设备配置的测试跳过，不计为实测）。本机 `build/observations/obs049/check.log` SHA-256 `5207435a0c313b90ae491e7f19dff53c30057d0162f1d58a85cb5117b660abe9`。关闭范围仅为已复现的展开 Live 边缘手势。
 
-## OBS-050：SDK 的安装身份复核
+## OBS-050：中文环境下开发与打包脚本无法解析进程快照
 
-- 2026-12-24，`resolved`，Medium，TRD 10 §1。`eaa7f85` 上合法临时副本因 Foundation 与 POSIX 对 `/private/var` 别名处理不一致无法绑定；纠正路径后又复现已绑定副本的 command catalog 替换未在连接前被拒绝。`7722389` 统一 POSIX 路径，复核命令、准备、错误 registry 及可执行文件身份。
-- 同 OBS-049 批次，`PULSEPHONE_SDK_TEST_APP` 指向现有 `build/dev/PulsePhone.app`。`SDKInstallationTests` 在临时副本上确认替换同字节 Runtime、Direct/Core Helper、跨安装链接、catalog 篡改均拒绝；另一安装对运行中 peer 的两种策略均拒绝，原 PID 保持，正常停机。旧 Runtime compatibility 用例零派发；另跑 `CatalogIdentityTests` 6 项通过。未重新签名或验证正式分发信任。
+- 状态：`resolved`，Medium，2026-12-24。TRD 08「开发与集成验证」：发布前必须识别活动实例，Live 仅接管当前工作树指定设备。`24720f4` 中文环境 `make dev-live` 报 `invalid process snapshot row`。
+- 根因：`Scripts/dev-rebuild-live` 复用 `Scripts/package-app` 的进程快照，macOS `ps` 的 `lstart` 在中文环境下输出四段而非五段，既会使短行报错，也可能错切带参数的命令。纯 `C` 环境又会转义中文路径，影响身份匹配。
+- 修复 `fa470a0`：仅共享 `/bin/ps` 子进程使用 `en_US.UTF-8` 并按 UTF-8 解码，保留原有解析、身份复核及拒绝覆盖逻辑，不改变调用方环境。真实 `ps` 回归在旧版复现中文解析失败和 `C` 环境漏识别；修复后中文、英文、`C` 环境均能完整识别含中文与空格的测试进程路径、拒绝覆盖活动实例，截断行仍拒绝。
+- `LC_ALL=zh_CN.UTF-8` 下 `Tests/Tooling/test_iteration.py` 9 项、`dev-rebuild-live --self-test` 6 项、`package-app --self-test` 32 项及 `make dev` 通过。Duo 被全局 Runtime 占用时按预期拒绝接管；其退出后在 main `d49f6fc` 同一中文环境下直接运行 `make dev-live` 达到 `liveReady`，GUIHost 身份匹配，Runtime 为 `full`，测试会话清理成功。开发包 appContentHash `1925f30f507f6ed8bff074af3bf20f4f551aeb2cc8efe1a59bd638b15dcd146d`，未执行正式发布。
+- `d49f6fc` 合并后 `make build`、`make check` 通过（5 项条件性测试跳过）。本机 `build/observations/obs050/check.log` SHA-256 `b07c015305d117fb1ae1104a08a29db7bbcdc72630eb27eb67f8857423e7f4a5`。
 
 ## OBS-051：SDK 冷启动收到无效 Live epoch 时丢失错误分类
 
-- 2026-12-24，`resolved`，Low，TRD 10 §3–4。`81d98ee`，真实 dev Runtime + 合成离线目标：`openSession()` 启动成功，状态 disconnected、epoch 0，`attach()` 拒绝无效 epoch，但 SDK 将 `LiveAttachError` 降为 `internalFailure`。`51ca457` 明确返回 `protocolViolation`；同 OBS-049 批次验证未授权输入被拒、关闭和空闲停机。未改 `ensureRunning`。
+- 2026-12-24，`resolved`，Low，TRD 10 §3–4。`81d98ee`，真实 dev Runtime + 合成离线目标：`openSession()` 启动成功，状态 disconnected、epoch 0，`attach()` 拒绝无效 epoch，但 SDK 将 `LiveAttachError` 降为 `internalFailure`。`51ca457` 明确返回 `protocolViolation`；同 OBS-058 批次验证未授权输入被拒、关闭和空闲停机。未改 `ensureRunning`。
 - 独立正例：SDK `51ca457`，仓库外 Swift Package 仅依赖 `PulsePhoneSDK`，Demo `81d98ee` 只调整本地依赖路径，`main.swift` SHA-256 `ce72124037cfec8fd2e45173c0fe2932ae8c9af93b0f58cfcc10ea9ef0a8ab80`。macOS 27.0 arm64、Swift 6.4.4、显式 `build/dev/PulsePhone.app` 0.2.5 (1)，原授权 iPhone 27.3.1。目标 `notRunning`、无目标 GUI owner，另一台设备的全局 Runtime 与 GUI 继续运行。`--cold-live-home` 观察到所选 App 的 Runtime 进程，attach epoch 1，Home acknowledged/committed，close、stop-if-idle 后 Runtime 不存在，退出 0。仅证明协议回执，不断言屏幕视觉结果。精确路径、二进制哈希与输出见本地 `.pulsephone-local/review-external.log`，不代表正式包验收。
 
 ## OBS-052：公共 Live pointer 首次几何未建立
@@ -1753,3 +1767,13 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 - 2026-12-24，`resolved`，Low，TRD 06、10 §3。合成离线目标重复 stop，零停止数继承默认 committed。本提交按实际停止数投影；`testColdSessionBootstrapsRealRuntimeAndRejectsMissingTarget` 验证 `stopped/committed`、`alreadyStopped/notCommitted`，之后仍 absent。
 - OBS-052～057 定向收尾：本地 `.pulsephone-local/` 中 `n134-red.log` 为后三项修复前证据；`sdk-last-filter`、`sdk-last.log` 为最终 `make quick` 88 项通过、无跳过（安装测试使用现有 `build/dev/PulsePhone.app`，非新构建）；`b1-go.log` 为 CoreDevice Touchscreen/TouchTarget/PointerStream 4 项通过；`sdk-last-structure.log` 为 `make verify-structure` 与 SDK boundary 通过。未做完整分支回归或新增实体操作。
+
+## OBS-058：SDK 取消等待掩盖已提交请求的未知结果
+
+- 2026-12-24，`resolved`，Medium，TRD 10 §3。`8bfa35a` 上门控 fixture 受理后取消 Task，EOF 和 ECONNRESET 都被 `waiting` 根据 Task 标志改写成 `cancelled`。`eaa7f85` 只把写前中断投影为等待取消；提交后失联为 `outcomeUnknown`，保留已取得的有效终态。元素快照按写入边界判断中断，不在异步取消 RPC 中操作借用的 FD。
+- `51ca457` 本分支定向 `make quick` 批次 194 项通过（SDK、CLI、GUI、Runtime、HostPaths；本地 `.pulsephone-local/review-filter`、`review-batch.log`）。含预取消零调用、受理后取消与丢响应单次派发、真实 socket 中断、接收 annotation 后中断、owned cancellation 与 CLI 信号回归。`make verify-structure` 通过；外部编译负例不能取得 client、fixture、control 或原始提交入口。
+
+## OBS-059：SDK 的安装身份复核
+
+- 2026-12-24，`resolved`，Medium，TRD 10 §1。`eaa7f85` 上合法临时副本因 Foundation 与 POSIX 对 `/private/var` 别名处理不一致无法绑定；纠正路径后又复现已绑定副本的 command catalog 替换未在连接前被拒绝。`7722389` 统一 POSIX 路径，复核命令、准备、错误 registry 及可执行文件身份。
+- 同 OBS-058 批次，`PULSEPHONE_SDK_TEST_APP` 指向现有 `build/dev/PulsePhone.app`。`SDKInstallationTests` 在临时副本上确认替换同字节 Runtime、Direct/Core Helper、跨安装链接、catalog 篡改均拒绝；另一安装对运行中 peer 的两种策略均拒绝，原 PID 保持，正常停机。旧 Runtime compatibility 用例零派发；另跑 `CatalogIdentityTests` 6 项通过。未重新签名或验证正式分发信任。

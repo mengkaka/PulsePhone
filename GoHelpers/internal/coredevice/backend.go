@@ -196,7 +196,7 @@ type Backend struct {
 	captureInventory           func(time.Time) ([]map[string]any, error)
 	openDisplayGeometryService func(deadline time.Time) (*CoreDeviceService, error)
 	invokeDisplayGeometry      func(*CoreDeviceService, time.Time) (map[string]any, error)
-	sendIndigoDigitizer        func(*CoreDeviceService, uint16, uint16, uint64, uint64) error
+	sendIndigoDigitizer        func(*CoreDeviceService, uint16, uint16, uint64, uint64, digitizerTarget) error
 	orientationRequest         func(*CoreDeviceService, map[string]any, time.Time) (map[string]any, error)
 	orientationObserver        func(time.Time) (map[string]any, error)
 	orientationWait            func(time.Duration, time.Time) error
@@ -798,7 +798,7 @@ type backendStream struct {
 	interactionID     string
 	hid               *CoreDeviceService
 	pointer           *CoreDeviceService
-	touchID           uint64
+	targets           touchTargets
 	keyboardID        uint64
 	pointerActive     bool
 	pointerEdge       string
@@ -836,7 +836,7 @@ func (backend *Backend) OpenStream(message protocol.Message, deadline time.Time)
 		lastY:             32768,
 	}
 	if route == "coredevice.pointerStream" {
-		stream.touchID, err = backend.touchTarget(hid, streamPayload, deadline)
+		stream.targets, err = backend.touchTarget(hid, streamPayload, deadline)
 		if err != nil {
 			return &ProductError{Code: "capabilityUnavailable", Stage: "openingInputService"}
 		}
@@ -882,6 +882,9 @@ func (backend *Backend) SendFrame(message protocol.Message, deadline time.Time) 
 		if !okX || !okY || (kind != "begin" && kind != "move" && kind != "end" && kind != "cancel") {
 			return &ProductError{Code: "invalidArgument", Stage: "frameAccepted"}
 		}
+		if (kind == "begin" && stream.pointerActive) || (kind != "begin" && !stream.pointerActive) {
+			return &ProductError{Code: "invalidArgument", Stage: "frameAccepted"}
+		}
 		if kind == "begin" {
 			edge := stream.pointerEdge
 			if edge == "" {
@@ -896,6 +899,11 @@ func (backend *Backend) SendFrame(message protocol.Message, deadline time.Time) 
 			}
 			if !validPointerEdge(edge) {
 				return &ProductError{Code: "invalidArgument", Stage: "frameAccepted"}
+			}
+			// Only begin selects the transport. A missing display selector must
+			// never redirect an edge gesture or disable ordinary HID touches.
+			if edge != "none" && stream.targets.digitizer == unavailableDigitizer {
+				return &ProductError{Code: "capabilityUnavailable", Stage: "frameAccepted"}
 			}
 			stream.pointerEdge = edge
 			stream.pointerIndigo = edge != "none"
@@ -952,38 +960,35 @@ func (backend *Backend) sendPointerFrame(stream *backendStream, kind string, x, 
 		} else if kind == "end" || kind == "cancel" {
 			eventType = 2
 		}
-		return backend.sendIndigoDigitizerEvent(stream.pointer, x, y, eventType, pointerEdgeCode(stream.pointerEdge))
+		return backend.sendIndigoDigitizerEvent(stream.pointer, x, y, eventType, pointerEdgeCode(stream.pointerEdge), stream.targets.digitizer)
 	}
 	state := byte(0xc2)
 	if kind == "end" || kind == "cancel" {
 		state = 0x02
 	}
-	return sendUniversalReport(stream.hid, stream.touchID, buildTouchscreenReport(state, x, y))
+	return sendUniversalReport(stream.hid, stream.targets.hidServiceID, buildTouchscreenReport(state, x, y))
 }
 
 func (backend *Backend) releasePointer(stream *backendStream) error {
-	if stream.pointerIndigo {
-		return backend.sendIndigoDigitizerEvent(stream.pointer, stream.lastX, stream.lastY, 2, pointerEdgeCode(stream.pointerEdge))
-	}
-	return sendUniversalReport(stream.hid, stream.touchID, buildTouchscreenReport(0x02, stream.lastX, stream.lastY))
+	return backend.sendPointerFrame(stream, "cancel", stream.lastX, stream.lastY)
 }
 
-func (backend *Backend) sendIndigoDigitizerEvent(service *CoreDeviceService, x, y uint16, eventType, edge uint64) error {
+func (backend *Backend) sendIndigoDigitizerEvent(service *CoreDeviceService, x, y uint16, eventType, edge uint64, target digitizerTarget) error {
 	sender := backend.sendIndigoDigitizer
 	if sender == nil {
 		sender = sendIndigoDigitizerEvent
 	}
-	return sender(service, x, y, eventType, edge)
+	return sender(service, x, y, eventType, edge, target)
 }
 
-func sendIndigoDigitizerEvent(service *CoreDeviceService, x, y uint16, eventType, edge uint64) error {
-	if service == nil || eventType > 2 || edge > 4 {
+func sendIndigoDigitizerEvent(service *CoreDeviceService, x, y uint16, eventType, edge uint64, target digitizerTarget) error {
+	if service == nil || eventType > 2 || edge > 4 || target > lastDigitizerDisplay {
 		return errors.New("invalid Indigo digitizer event")
 	}
-	return service.SendRequest(indigoDigitizerRequest(x, y, eventType, edge), false)
+	return service.SendRequest(indigoDigitizerRequest(x, y, eventType, edge, target), false)
 }
 
-func indigoDigitizerRequest(x, y uint16, eventType, edge uint64) map[string]any {
+func indigoDigitizerRequest(x, y uint16, eventType, edge uint64, target digitizerTarget) map[string]any {
 	return map[string]any{
 		"featureIdentifier": "com.apple.coredevice.feature.remote.hid.digitizer",
 		"messageType":       "IndigoDigitizerEvent",
@@ -994,7 +999,7 @@ func indigoDigitizerRequest(x, y uint16, eventType, edge uint64) map[string]any 
 				"x": float64(x) / 65535,
 				"y": float64(y) / 65535,
 			},
-			"target": XPCUInt64(0),
+			"target": XPCUInt64(target),
 		},
 	}
 }
@@ -1484,7 +1489,7 @@ func (backend *Backend) touch(payload map[string]any, deadline time.Time) (map[s
 	active := false
 	lastX, lastY := uint16(32768), uint16(32768)
 	err = runTimedTouchFrames(frames, deadline, time.Now, waitForTouchFrame, func(frame timedTouchFrame) error {
-		if err := sendUniversalReport(service, target, buildTouchscreenReport(frame.state, frame.x, frame.y)); err != nil {
+		if err := sendUniversalReport(service, target.hidServiceID, buildTouchscreenReport(frame.state, frame.x, frame.y)); err != nil {
 			return err
 		}
 		lastX, lastY = frame.x, frame.y
@@ -1493,7 +1498,7 @@ func (backend *Backend) touch(payload map[string]any, deadline time.Time) (map[s
 	})
 	if err != nil {
 		if active {
-			_ = sendUniversalReport(service, target, buildTouchscreenReport(0x02, lastX, lastY))
+			_ = sendUniversalReport(service, target.hidServiceID, buildTouchscreenReport(0x02, lastX, lastY))
 		}
 		return nil, &ProductError{Code: "outcomeUnknown", Committed: true, OutcomeUnknown: true, Stage: "touch"}
 	}

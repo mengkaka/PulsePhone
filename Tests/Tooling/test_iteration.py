@@ -2,6 +2,7 @@
 import os
 import plistlib
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,33 @@ class DevBuildTests(unittest.TestCase):
             with self.assertRaisesRegex(DEV['DevRebuildLiveError'], 'unknown'):
                 obj.launch_and_wait_ready()
             unknown.assert_called_once()
+
+    def test_snapshot_preserves_staging_identity_across_locales(self):
+        with tempfile.TemporaryDirectory(prefix='中文 路径 ') as directory:
+            staging = Path(directory)
+            # Give a harmless process a staging argv[0] so real ps must preserve it.
+            command = str(staging / 'PulsePhone.app/Contents/Helpers/PulsePhoneRuntime')
+            with subprocess.Popen([command, '30'], executable='/bin/sleep') as child:
+                try:
+                    identities = []
+                    for locale in ('zh_CN.UTF-8', 'en_US.UTF-8', 'C'):
+                        with self.subTest(locale=locale), patch.dict(os.environ, LC_ALL=locale):
+                            snapshot = DEV['process_snapshot']()
+                            owned = PACKAGE['staging_owned_processes'](snapshot, staging)
+                            self.assertEqual([proc.pid for proc in owned], [child.pid])
+                            self.assertEqual(owned[0].command, command + ' 30')
+                            identities.append(DEV['process_key'](owned[0]))
+                            with self.assertRaisesRegex(PACKAGE['PackagingError'], 'active staging'):
+                                PACKAGE['require_staging_inactive'](staging)
+                            self.assertEqual(os.environ['LC_ALL'], locale)
+                    self.assertEqual(len(set(identities)), 1)
+                finally:
+                    child.terminate()
+
+    def test_snapshot_still_rejects_truncated_rows(self):
+        with patch('subprocess.check_output', return_value='101 1 101 501 Mon Jul 27 10:23:52 2026\n'):
+            with self.assertRaisesRegex(PACKAGE['PackagingError'], 'invalid process snapshot row'):
+                DEV['process_snapshot']()
 
     def test_dev_cannot_take_over_another_runtime(self):
         proc = PACKAGE['ProcessIdentity'](99, 1, 99, os.geteuid(), 'now',
