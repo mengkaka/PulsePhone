@@ -9222,7 +9222,8 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
             canonicalUDID: target,
             activation: .existingOnly
         )
-        let attachment = try live.attach()
+        let sdk = PulsePhoneSession(session: live)
+        let attachment = try sdk.attach()
         XCTAssertEqual(attachment.connectionEpoch, 1)
         let captureActivationID = CanonicalUUID(value: UUID())
         let captureReady = try live.markLiveCaptureReady(
@@ -9293,7 +9294,6 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         XCTAssertEqual(frames.values.first?.frameKind, "begin")
         _ = try live.closeStream(stream, expectedLastSequence: 0)
         XCTAssertEqual(live.ownedStreamCount, 0)
-        let sdk = PulsePhoneSession(session: live)
         let state = try sdk.state()
         let home = try sdk.perform(.home)
         XCTAssertEqual(home.disposition, "acknowledged")

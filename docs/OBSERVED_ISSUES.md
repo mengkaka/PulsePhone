@@ -74,6 +74,7 @@
 | `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
 | `OBS-049` | SDK 取消等待掩盖已提交请求的未知结果 | Medium | `investigating` | TRD 10 §3；受理后断连与取消竞态已复现 |
 | `OBS-050` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `investigating` | TRD 10 §1，临时包副本已复现，待批次验证 |
+| `OBS-051` | SDK 冷启动收到无效 Live epoch 时丢失错误分类 | Low | `investigating` | TRD 10 §3–4，离线目标已复现，待批次回归 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1720,3 +1721,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 - 2026-12-24，`investigating`，Medium，TRD 10 §1。`SDKInstallationTests` 在 `eaa7f85` 的临时副本上复现 Foundation 与 POSIX 对 `/private/var` 别名处理不一致，合法副本无法绑定。统一 POSIX 路径后，替换已绑定副本的 command catalog，旧绑定未返回身份错误而进入连接阶段；新绑定已拒绝。
 - 下一步：批次验证路径、registry 与 helper 身份复核、异安装 peer 拒绝及旧兼容性零派发；不涉及正式签名或分发信任。
+
+## OBS-051：SDK 冷启动收到无效 Live epoch 时丢失错误分类
+
+- 2026-12-24，`investigating`，Low，TRD 10 §3–4。`81d98ee`，真实 dev Runtime + 唯一合成离线目标：无旧 socket，`openSession()` 启动成功，状态 disconnected、epoch 0，`attach()` 拒绝无效 epoch，但 SDK 将 `LiveAttachError` 降为笼统 `internalFailure`。不是 `ensureRunning` 失败。
+- 下一步：回归无效 attachment 的 `protocolViolation`、禁止未绑定输入与关闭清理；成功真机路径单列 DV，不以此替代。

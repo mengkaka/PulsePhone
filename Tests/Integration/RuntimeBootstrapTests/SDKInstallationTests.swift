@@ -7,11 +7,15 @@ import XCTest
 /// Only mutate private copies of an already built bundle. No signing, device
 /// selection or global installation is required.
 final class SDKInstallationTests: XCTestCase {
-    private func withCopy(_ body: (URL, URL) throws -> Void) throws {
+    private func fixtureURL() throws -> URL {
         guard let path = ProcessInfo.processInfo.environment["PULSEPHONE_SDK_TEST_APP"] else {
             throw XCTSkip("set PULSEPHONE_SDK_TEST_APP to an existing PulsePhone.app")
         }
-        let source = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    }
+
+    private func withCopy(_ body: (URL, URL) throws -> Void) throws {
+        let source = try fixtureURL()
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -65,6 +69,39 @@ final class SDKInstallationTests: XCTestCase {
                 XCTAssertEqual($0 as? PulsePhoneError, .invalidAppPath)
             }
         }
+    }
+
+    func testColdSessionBootstrapsRealRuntimeAndRejectsMissingTarget() async throws {
+        let phone = try PulsePhone(appURL: fixtureURL())
+        // Simulate disappearance immediately after discovery. Never substitute
+        // a connected device; this is not the physical consumer success case.
+        let target = try CanonicalUDID(canonicalString: "SDK-COLD-\(UUID().uuidString)")
+        let device = phone.boundDevice(target)
+        let before = try await device.runtimeStatus()
+        guard before == nil else { return XCTFail("unexpected existing Runtime") }
+        let live = try await device.openSession()
+        var closed = false
+        defer {
+            if !closed {
+                try? live.close()
+                _ = try? phone.client.requestStopIfIdle(canonicalUDID: target)
+            }
+        }
+        let status = try await device.runtimeStatus()
+        XCTAssertEqual(status?.connected, false)
+        XCTAssertEqual(status?.connectionEpoch, 0)
+        XCTAssertThrowsError(try live.attach()) {
+            XCTAssertEqual($0 as? PulsePhoneError, .protocolViolation)
+        }
+        XCTAssertThrowsError(try live.perform(.home)) {
+            XCTAssertEqual(($0 as? PulsePhoneError)?.code, "notAttached")
+        }
+        try live.close()
+        let stop = try await device.stopRuntimeIfIdle()
+        XCTAssertEqual(stop.disposition, "stopped")
+        closed = true
+        let after = try await device.runtimeStatus()
+        XCTAssertNil(after)
     }
 
     func testRejectsRunningPeerOfAnotherInstallationWithoutTakingOver() throws {

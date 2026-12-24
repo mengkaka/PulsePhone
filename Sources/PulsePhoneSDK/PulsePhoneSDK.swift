@@ -400,6 +400,9 @@ public struct PulsePhone: Sendable {
         case ProductionRuntimeLiveSessionError.operationFailed(let code),
              LocalDeviceFactsProbeError.remoteFailure(let code), RuntimeBootstrapCoordinatorError.runtimeFailed(let code):
             return .operationFailed(code: code, message: nil)
+        case LiveAttachError.invalidConnectionEpoch, LiveAttachError.invalidStateRevision:
+            // A zero epoch/revision cannot authorize input, even after a valid hello.
+            return .protocolViolation
         case LocalDeviceFactsProbeError.workTimeout: return .timedOut(commandID: "device.info")
         case RuntimeBootstrapCoordinatorError.readinessTimeout: return .timedOut(commandID: "runtime.start")
         case is RuntimeBootstrapCoordinatorError: return .runtimeUnavailable
