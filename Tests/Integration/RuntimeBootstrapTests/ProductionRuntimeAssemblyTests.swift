@@ -9108,6 +9108,98 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         XCTAssertNil(errors.error)
     }
 
+    func testSDKPointerEstablishesGeometryWithoutCaptureOnAttachAndReconnect() throws {
+        let context = try CoreDeviceExecutorTestContext(serverOwnsLock: true)
+        defer { context.cleanup() }
+        let target = try CanonicalUDID(canonicalString: context.device.facts.uniqueDeviceID)
+        let discovery = LockedDeviceDiscoveryState(device: context.device)
+        let coordinator = ProductionRuntimeDeviceCoordinator(
+            canonicalUDID: target, catalog: try ExecutionProfileCatalog.load(repositoryRoot: repositoryRoot()),
+            discovery: { try discovery.discover() })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let catalog = try Self.personalizedDeveloperImageCatalog(buildVersion: context.device.facts.buildVersion)
+        let store = try DeveloperImageAssetStore(rootURL: root)
+        let projection = ProductionRuntimeCoordinateProjectionStore()
+        let jobs = ProductionPreparationJobManager()
+        let closes = LockedCallCounter()
+        let backend = ProductionRuntimeOperationBackend(
+            deviceCoordinator: coordinator, helperExecutor: context.executor, directHelperExecutor: context.directExecutor,
+            recordingStore: nil, screenshotStore: try .testing(temporaryBasePath: root.path, canonicalUDID: target, runtimeEpoch: 41),
+            coordinateProjectionStore: projection, pointerObservationSink: ProductionRuntimePointerObservationSink(),
+            preparationJobs: jobs, captureReadyHandler: { _, _ in
+                XCTFail("SDK must not claim GUI capture readiness")
+                return .failed(code: "invalidArgument")
+            }, handler: { request, owner, _, _ in
+                switch request.operation {
+                case .runtimeGetAvailabilitySnapshot:
+                    return .succeeded(value: try coordinator.availabilityValue())
+                case .streamOpen:
+                    return try ProductionRuntimeOperationBackend.executeStreamOpen(request, ownerClientInstanceID: owner,
+                        coordinator: coordinator, helperExecutor: context.executor, coordinateProjectionStore: projection,
+                        directHelperExecutor: context.directExecutor, developerImageCatalog: catalog,
+                        developerImageStore: store, preparationJobs: jobs)
+                case .streamCancel, .streamClose:
+                    if request.operation == .streamClose { closes.increment() }
+                    return try ProductionRuntimeOperationBackend.executeStreamClose(request,
+                        helperExecutor: context.executor, coordinateProjectionStore: projection)
+                default: return .failed(code: "invalidArgument")
+                }
+            })
+        let monitor = FakeUSBDeviceMonitor()
+        let server = try ProductionRuntimeServer.testing(canonicalUDID: target, runtimeEpoch: 41, operationBackend: backend)
+        server.installUSBMonitorForTesting(monitor)
+        let stopped = expectation(description: "server stopped")
+        DispatchQueue.global().async {
+            defer { stopped.fulfill() }
+            do { try server.run() } catch { XCTFail("server: \(error)") }
+        }
+        defer { server.requestStop(); wait(for: [stopped], timeout: 3) }
+        try waitForNode(try RuntimeSocketPath.current(for: target).path)
+        let client = try RuntimeClient.testing(canonicalAppPath: CanonicalAppPath(canonicalBundlePath: "/Applications/PulsePhone.app"))
+        let live = try client.openLiveSession(canonicalUDID: target, activation: .existingOnly)
+        let sdk = PulsePhoneSession(session: live)
+        defer { try? sdk.close() }
+        _ = try sdk.attach()
+        func gesture(_ state: PulsePhoneLiveState, orientation: PulsePhoneOrientation = .landscapeRight) throws {
+            try sdk.withPointer(state: state, logicalWidth: 2532, logicalHeight: 1170,
+                                orientation: orientation, x: 0.25, y: 0.5) { move in try move(0.5, 0.6) }
+        }
+        let cold = try sdk.state()
+        XCTAssertEqual(cold.geometryRevision, 0)
+        try gesture(cold)
+        let warm = try sdk.state()
+        XCTAssertGreaterThan(warm.geometryRevision, 0)
+        XCTAssertThrowsError(try gesture(cold))
+        XCTAssertThrowsError(try gesture(warm, orientation: .landscapeLeft))
+        try gesture(warm)
+        XCTAssertThrowsError(try coordinator.synchronizeGeometry(connectionEpoch: warm.connectionEpoch,
+            expectedRevision: 0, logicalWidth: 2532, logicalHeight: 1170, orientation: .landscapeRight))
+        _ = try coordinator.updateGeometry(connectionEpoch: warm.connectionEpoch,
+            geometryRevision: warm.geometryRevision + 1, logicalWidth: 2532, logicalHeight: 1170, orientation: .landscapeRight)
+        XCTAssertThrowsError(try gesture(warm))
+        XCTAssertEqual(live.ownedStreamCount, 0)
+        discovery.device = nil
+        monitor.emit(.detached)
+        try waitForCondition { live.currentAttachment == nil }
+        discovery.device = context.device
+        monitor.emit(.attached(rawTransportUDID: context.device.rawTransportUDID))
+        try waitForCondition { live.currentAttachment?.connectionEpoch == 2 }
+        XCTAssertThrowsError(try gesture(warm))
+        let reconnected = try sdk.state()
+        XCTAssertEqual(reconnected.geometryRevision, 0)
+        XCTAssertThrowsError(try gesture(reconnected, orientation: .landscapeLeft))
+        XCTAssertEqual(try sdk.state().geometryRevision, 0)
+        try gesture(reconnected)
+        XCTAssertGreaterThan(try sdk.state().geometryRevision, 0)
+        XCTAssertEqual(closes.value, 3)
+        XCTAssertEqual(live.ownedStreamCount, 0)
+        try sdk.close()
+        XCTAssertNil(live.currentAttachment)
+    }
+
     func testPersistentLiveSessionSurvivesIdleTimeoutThroughStreamCleanup() throws {
         let target = try CanonicalUDID(
             canonicalString: "M2031-LIVE-\(UUID().uuidString)"
@@ -10344,6 +10436,7 @@ private final class CoreDeviceExecutorTestContext: @unchecked Sendable {
         catalogChannel: DynamicDeveloperImageCatalogStoreConfiguration.Channel = .release,
         coreDeviceHelperLaunchOverride: TestOnlyHelperLaunchOverride? = nil,
         directHelperLaunchOverride: TestOnlyHelperLaunchOverride? = nil,
+        serverOwnsLock: Bool = false,
         device injectedDevice: ProductionRuntimeDeviceObservation? = nil
     ) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -10400,7 +10493,7 @@ private final class CoreDeviceExecutorTestContext: @unchecked Sendable {
             pid: getpid(),
             expectedExecutablePath: runtimeExecutable
         )
-        runtimeLock = try RuntimeLock.acquireForRuntimeStartup(for: target)
+        if !serverOwnsLock { runtimeLock = try RuntimeLock.acquireForRuntimeStartup(for: target) }
         manifestStore = try HelperManifestStore(
             canonicalUDID: target,
             runtimeEpoch: 41,
@@ -10435,6 +10528,7 @@ private final class CoreDeviceExecutorTestContext: @unchecked Sendable {
             testOnlyHelperLaunchOverride: directHelperLaunchOverride
         )
         try compileHelper()
+        if serverOwnsLock { return }
         executor.bind(
             runtimeLock: try requireRuntimeLock(),
             manifestStore: manifestStore

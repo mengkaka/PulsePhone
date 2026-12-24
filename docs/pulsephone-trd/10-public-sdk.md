@@ -29,6 +29,7 @@
 
 - `PulsePhoneDevice.elementSnapshot(format:)` 是元素能力的公共入口；`json` 只返回结构化树，`png` 同时返回 annotation PNG。调用方可通过 `onProgress` 接收 preparation phase/fraction/group 的安全投影。
 - `PulsePhoneDevice.prepare(onProgress:)` 复用现有 Runtime preparation contract，不启动第二套准备服务。
+- `state()` 返回的 `geometryRevision=0` 只表示本 epoch 尚无几何，不是可发送帧的依据。首次 `withPointer` 由 Runtime 核对设备方向和逻辑尺寸，仅在同 epoch 仍为 0 时同步；SDK 以确认的非零 revision 发帧。后续手势重新读取状态；非零 revision 不匹配不得发送。无需声明 GUI capture-ready。
 - `PulsePhoneSession` 是当前 Live 的最小公共生命周期投影：显式 `attach`、attachment-scoped state、强类型操作、连续 pointer/keyboard input、`close`；设备目标和 Runtime generation 仍由内部 session 所有权裁决。GUI/CLI 适配层不得从外部 SDK 使用 Wire 或 helper。
 
 ## 5. CLI、GUI 与外部消费者

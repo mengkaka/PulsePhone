@@ -43,10 +43,16 @@ extension PulsePhoneSession {
                   geometryRevision: state.geometryRevision, logicalHeight: logicalHeight,
                   logicalWidth: logicalWidth, orientation: direction)
         else { throw PulsePhoneError.operationFailed(code: "invalidGeometry", message: nil) }
-        let assertion = GeometryAssertionDTO(expectedConnectionEpoch: state.connectionEpoch,
-                                            expectedGeometryRevision: state.geometryRevision)
         var point = try Self.normalized(x, y)
-        try interact(.pointer(geometry), state: state) { send in
+        try interact(.pointer(geometry), state: state) { accepted, send in
+            guard let accepted, accepted.connectionEpoch == geometry.connectionEpoch,
+                  accepted.geometryRevision > 0,
+                  geometry.geometryRevision == 0 || accepted.geometryRevision == geometry.geometryRevision,
+                  accepted.logicalWidth == logicalWidth, accepted.logicalHeight == logicalHeight,
+                  accepted.orientation == direction
+            else { throw PulsePhoneError.operationFailed(code: "geometryInvalidated", message: nil) }
+            let assertion = GeometryAssertionDTO(expectedConnectionEpoch: accepted.connectionEpoch,
+                                                 expectedGeometryRevision: accepted.geometryRevision)
             func emit(_ kind: RuntimePointerFrameKind) throws {
                 let edge = point.0 == "0" ? "left" : point.0 == "1" ? "right" :
                     point.1 == "0" ? "top" : point.1 == "1" ? "bottom" : "none"
@@ -72,7 +78,7 @@ extension PulsePhoneSession {
     /// usages. This API neither monitors the host keyboard nor requests TCC.
     public func withKeyboard(state: PulsePhoneLiveState,
                              _ body: (_ pressed: (Set<UInt16>) throws -> Void) throws -> Void) throws {
-        try interact(.keyboard, state: state) { send in
+        try interact(.keyboard, state: state) { _, send in
             var released = false
             try body { usages in
                 guard usages.allSatisfy({ (1...0xe7).contains($0) }) else {
@@ -86,7 +92,7 @@ extension PulsePhoneSession {
     }
 
     private func interact(_ input: LiveInput, state: PulsePhoneLiveState,
-                          _ body: (@escaping (LiveFrame) throws -> Void) throws -> Void) throws {
+                          _ body: (DisplayGeometryDTO?, @escaping (LiveFrame) throws -> Void) throws -> Void) throws {
         try checkCancellation()
         guard let attachment = currentAttachment, state.owner == attachment.liveOwnerID,
               state.connectionEpoch == attachment.connectionEpoch else { throw PulsePhoneError.targetMismatch }
@@ -96,10 +102,7 @@ extension PulsePhoneSession {
         } catch { throw PulsePhoneDevice.submissionError(error, commandID: input.commandID) }
         var sequence: UInt64 = 0
         do {
-            if case .pointer(let geometry) = input, stream.acceptedGeometry != geometry {
-                throw PulsePhoneError.operationFailed(code: "geometryInvalidated", message: nil)
-            }
-            try body { frame in
+            try body(stream.acceptedGeometry) { frame in
                 try checkCancellation()
                 guard self.currentAttachment == attachment else { throw PulsePhoneError.targetMismatch }
                 do {

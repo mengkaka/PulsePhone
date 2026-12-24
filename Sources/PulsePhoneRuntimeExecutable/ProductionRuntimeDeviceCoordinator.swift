@@ -475,12 +475,18 @@ public final class ProductionRuntimeDeviceCoordinator: @unchecked Sendable {
 
     public func synchronizeGeometry(
         connectionEpoch: UInt64,
+        expectedRevision: UInt64? = nil,
         logicalWidth: UInt64,
         logicalHeight: UInt64,
         orientation: DisplayOrientationDTO
     ) throws -> ProductionRuntimeDeviceSnapshot {
         lock.lock()
         do {
+            // A concurrent refresh must not let a provisional pointer claim an
+            // already established revision, even when the dimensions match.
+            if let expectedRevision, state.geometryRevision != expectedRevision {
+                throw ProductionRuntimeCoordinateProjectionError.staleGeometry
+            }
             if connectionEpoch == state.connectionEpoch,
                logicalWidth > 0,
                logicalHeight > 0,

@@ -2677,6 +2677,8 @@ public struct ProductionRuntimeOperationBackend: Sendable {
             return .failed(code: "invalidArgument")
         }
         var snapshot = try coordinator.commandAdmissionSnapshot()
+        let admissionEpoch = snapshot.connectionEpoch
+        var streamArguments = arguments
         guard let device = snapshot.device else {
             return .failed(code: "deviceDisconnected")
         }
@@ -2733,6 +2735,7 @@ public struct ProductionRuntimeOperationBackend: Sendable {
             snapshot = try coordinator.commandAdmissionSnapshot()
         }
         if commandID == "gui.pointer.interaction" {
+            guard snapshot.connectionEpoch == admissionEpoch else { return .failed(code: "deviceDisconnected") }
             guard let width = UInt64(arguments["logicalWidth"] ?? ""),
                   let height = UInt64(arguments["logicalHeight"] ?? ""),
                   let revision = UInt64(arguments["geometryRevision"] ?? ""),
@@ -2768,7 +2771,13 @@ public struct ProductionRuntimeOperationBackend: Sendable {
                         )
                     },
                     update: { geometry in
-                        try coordinator.updateGeometry(
+                        if revision == 0 {
+                            return try coordinator.synchronizeGeometry(
+                                connectionEpoch: geometry.connectionEpoch, expectedRevision: 0,
+                                logicalWidth: geometry.logicalWidth, logicalHeight: geometry.logicalHeight,
+                                orientation: geometry.orientation)
+                        }
+                        return try coordinator.updateGeometry(
                             connectionEpoch: geometry.connectionEpoch,
                             geometryRevision: geometry.geometryRevision,
                             logicalWidth: geometry.logicalWidth,
@@ -2777,6 +2786,7 @@ public struct ProductionRuntimeOperationBackend: Sendable {
                         )
                     }
                 )
+                if revision == 0 { streamArguments["geometryRevision"] = String(snapshot.geometryRevision) }
             } catch {
                 return .failed(code: "capabilityUnavailable")
             }
@@ -2813,7 +2823,7 @@ public struct ProductionRuntimeOperationBackend: Sendable {
                     interactionID: interactionID,
                     parentActionID: parentActionID,
                     routeID: candidate.routeID,
-                    streamPayload: try helperObject(arguments),
+                    streamPayload: try helperObject(streamArguments),
                     device: device,
                     connectionEpoch: snapshot.connectionEpoch,
                     ownerClientInstanceID: ownerClientInstanceID
@@ -5336,7 +5346,7 @@ public struct ProductionRuntimeOperationBackend: Sendable {
         ])
     }
 
-    private static func executeStreamClose(
+    static func executeStreamClose(
         _ request: RuntimeRequestEnvelope,
         helperExecutor: ProductionCoreDeviceHelperExecutor,
         coordinateProjectionStore: ProductionRuntimeCoordinateProjectionStore
@@ -5498,6 +5508,9 @@ public struct ProductionRuntimeOperationBackend: Sendable {
             )
             return snapshot
         }
+        guard requested.connectionEpoch == snapshot.connectionEpoch,
+              requested.geometryRevision != 0 || snapshot.geometryRevision == 0
+        else { throw ProductionRuntimeCoordinateProjectionError.staleGeometry }
         let observed = try query()
         guard observed.connectionEpoch == requested.connectionEpoch,
               observed.logicalWidth == requested.logicalWidth,
@@ -5506,8 +5519,8 @@ public struct ProductionRuntimeOperationBackend: Sendable {
         else {
             throw ProductionRuntimeCoordinateProjectionError.staleGeometry
         }
-        let updated = try update(requested)
-        guard let accepted = updated.geometry,
+        let updated = try update(requested.geometryRevision == 0 ? observed : requested)
+        guard let accepted = updated.geometry, accepted.geometryRevision > 0,
               accepted.connectionEpoch == observed.connectionEpoch,
               accepted.logicalWidth == observed.logicalWidth,
               accepted.logicalHeight == observed.logicalHeight,

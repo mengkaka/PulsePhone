@@ -1726,3 +1726,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 - 2026-12-24，`resolved`，Low，TRD 10 §3–4。`81d98ee`，真实 dev Runtime + 合成离线目标：`openSession()` 启动成功，状态 disconnected、epoch 0，`attach()` 拒绝无效 epoch，但 SDK 将 `LiveAttachError` 降为 `internalFailure`。`51ca457` 明确返回 `protocolViolation`；同 OBS-049 批次验证未授权输入被拒、关闭和空闲停机。未改 `ensureRunning`。
 - 独立正例：SDK `51ca457`，仓库外 Swift Package 仅依赖 `PulsePhoneSDK`，Demo `81d98ee` 只调整本地依赖路径，`main.swift` SHA-256 `ce72124037cfec8fd2e45173c0fe2932ae8c9af93b0f58cfcc10ea9ef0a8ab80`。macOS 27.0 arm64、Swift 6.4.4、显式 `build/dev/PulsePhone.app` 0.2.5 (1)，原授权 iPhone 27.3.1。目标 `notRunning`、无目标 GUI owner，另一台设备的全局 Runtime 与 GUI 继续运行。`--cold-live-home` 观察到所选 App 的 Runtime 进程，attach epoch 1，Home acknowledged/committed，close、stop-if-idle 后 Runtime 不存在，退出 0。仅证明协议回执，不断言屏幕视觉结果。精确路径、二进制哈希与输出见本地 `.pulsephone-local/review-external.log`，不代表正式包验收。
+
+## OBS-052：公共 Live pointer 首次几何未建立
+
+- 2026-12-24，`resolved`，High，TRD 06 坐标合同、10 §4。基于 `52db852` 新增 socket 用例，真实 coordinator 从 revision 0 attach，Helper fixture 报告匹配的横屏，首次 withPointer 仍 `capabilityUnavailable`（本地 `b1-red.log`）。原 admission 用 0 更新几何，SDK 也仅接受原 revision。
+- 本提交仅在同 epoch 且当前仍为 0 时由 Runtime 查询、核对并原子建立几何，SDK 按返回的同形非零 revision 断言各帧。`make quick` 13 项通过（`.pulsephone-local/b1-final.log`），含 `testSDKPointerEstablishesGeometryWithoutCaptureOnAttachAndReconnect`、错误方向、旧 epoch/零与非零过期状态、竞争更新、正常 cleanup、投影与 GUI 失败释放。真实 Runtime server 与模拟 USB/Helper，不代表实体 Duo 或外部进程触控验收。
