@@ -1059,7 +1059,8 @@ GUI 不提供 accepted install 的 Cancel 入口。关闭窗口不取消已 acce
 
 - 新建 live 窗口默认不接受音频预览输出。
 - 该状态只影响 Mac 端预览，不发送 Device Mute，也不改变 iPhone 的系统音量或静音状态。
-- 音频失败只显示非模态状态，不阻塞视频或控制。
+- 每个窗口只能预览该窗口已绑定手机画面的音频，不得改用 Mac 麦克风、聚合输入或其他设备。
+- 音源不可用或播放启动失败时，Preview Audio 恢复 Off，显示非模态状态，不阻塞视频或控制。
 - 多窗口依赖 macOS 正常 system mixing，不实现自定义 mixer。
 
 ## 10. 设备准备与 Developer Support

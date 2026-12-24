@@ -938,6 +938,8 @@ packaged Gate记录sourceID摘要、sourceEpoch、formatRevision、sample dimens
 
 每 live 独立 AVFoundation audio preview 和 local Mac/Off output state，默认 Off。选中 `Preview Audio` 才允许音频进入 Mac renderer；未选中时不入队并清空 renderer 缓冲。Camera、Microphone、video、audio 和 control 分别降级。Detach/source epoch change 立即停止旧 audio。
 
+仅接受当前绑定的 sourceID/sourceEpoch 对应采集会话中、来自同一屏幕输入的音频输出。不得按设备名、UID 前缀、输入数量或系统默认设备推断归属，也不另启进程打开独立输入。无同源连接、未授权或播放器启动失败时只将该窗口置 Off 并提示；输出就绪不等于已听到声音，静音内容不构成故障。重绑或关闭必须隔离旧回调。回归覆盖不同窗口、无关聚合输入/麦克风、无同源输出、失败与重试、解绑；实机分别确认两种开窗顺序及独立听音。
+
 ### 27.3 Toolbar shape
 
 Client 先运行 local Catalog + bounded facts probe：
