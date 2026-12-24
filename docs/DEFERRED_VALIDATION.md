@@ -41,7 +41,7 @@ deferred -> ready -> verifying
 
 | ID | 暂缓验证 | 范围 | 状态 | 激活条件 |
 | --- | --- | --- | --- | --- |
-| `DV-001` | Apple notarization与外部分发凭据 | Optional High-Assurance / external distribution | `verified` | 0.2.5 build 2 已通过签名、公证、staple、Gatekeeper、归档与 GitHub 下载一致性验证；未来candidate须重新验证 |
+| `DV-001` | Apple notarization与外部分发凭据 | Optional High-Assurance / external distribution | `verified` | 0.2.6 build 1 已通过签名、公证、staple、Gatekeeper、归档、全局安装与 GitHub 下载一致性验证；未来candidate须重新验证 |
 | `DV-002` | clean macOS、可搬移安装与无开发环境运行 | Optional High-Assurance | `deferred` | 提供可重置clean macOS 14 arm64主机或VM |
 | `DV-003` | 两台并发USB iPhone与错目标安全矩阵 | Optional High-Assurance / target safety extension | `deferred` | 至少两台设备可稳定同时连接并允许执行受控多设备场景 |
 | `DV-004` | legacy、iOS 17.x与broad OS exact-build矩阵 | Optional High-Assurance / compatibility extension | `deferred` | 对应设备在执行窗口可用；broad claim具备固定lower/intermediate/upper slots |
@@ -83,6 +83,9 @@ deferred -> ready -> verifying
 
 - 2026-12-24 外部分发复验：`v0.2.5-build2`，source `59edef0457466e567b1bb40458210627554c91cc`，macOS arm64，ZIP SHA-256 `24968b427cd630bc0b95c5d1301f22da58b3927171b3193aa38fd48144de8884`。Apple submission `3893b51a-e1f0-46ce-84fe-3b6b3704c9dd` Accepted。4 个 Developer ID 签名、时间戳、hardened runtime、staple 和 Gatekeeper 通过；解压后 140 个节点的内容和权限与签名 staging 一致。已核对 GitHub Latest、远端 tag 指向和附件摘要，回下载 ZIP 及 `.sha256` 与本地逐字节一致，保留原 `v0.2.5`。
 - 同一源码 `make build` 与 `make check` 通过（5 项条件性测试跳过）；正式候选与签名归档解压后均通过 44 项入口和 Runtime health。证据：`build/evidence/release-0.2.5-build2/` 下 `check.log`、`preflight.json`、`notary.json`、`result.json`、`archive-validation.log`、`signed-product-matrix.log`、`signed-runtime-health.log`、`github.json`、`download/`。未覆盖本机全局安装；Duo 手势实测见 DV-021，仅针对开发包，不计为正式包真机验证。
+
+- 2026-12-24 外部分发复验：`v0.2.6` build 1，source `014b9c22457b675485962658284a89e4d933d60f`，macOS arm64，ZIP SHA-256 `20af08ae58b4fb3f8a983ffd68beb7125cac170ab507fc8cc6af64ee36edb384`，Apple submission `5305fc89-a7ea-4077-8b87-286380b1ed29` Accepted。4 个 Developer ID 签名、时间戳、hardened runtime、staple、Gatekeeper 通过；解压包和全局安装各 140 个节点的内容与权限均匹配签名 staging。GitHub Latest、远端 tag 指向和附件摘要已核对；回下载 ZIP 及 `.sha256` 与本地逐字节一致。
+- 同一源码 `make build`、`make check` 通过（Swift 主轮 1138 通过、10 跳过，另 29 通过）。主轮含测试包 44 项入口。正式候选与签名归档分别验证 37 条 CLI 路由、6 个帮助入口和独立 Runtime health，不重复执行日志清理。签名归档补验主轮跳过的 5 项 SDK 安装测试及 Runtime health；全局安装与归档均通过 Swift Demo 发现设备，安装未终止进程。4 项独占真机测试未运行，双机听音见 OBS-060，非正式包真机控制验证。证据：`build/evidence/release-0.2.6-build1/` 中的 `check.log`、`preflight.json`、`notary.json`、`result.json`、`archive-validation.log`、`signed-sdk.log`、`installed-validation.log`、`github.json`、`download/`。
 
 ### DV-002 clean macOS、可搬移安装与无开发环境运行
 
