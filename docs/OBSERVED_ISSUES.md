@@ -73,7 +73,7 @@
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `resolved` | 2026-12-23，保留左上角与边界裁限回归通过；用户确认折叠不再跳回居中 |
 | `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
 | `OBS-049` | Duo 展开时 Live 底部边缘上滑无效 | Medium | `resolved` | 2026-12-24，`a167b3f` 集成检查通过；展开、折叠、再展开真机验收通过（DV-021） |
-| `OBS-050` | 中文环境下开发与打包脚本无法解析进程快照 | Medium | `investigating` | 2026-12-24，`fa470a0` 已通过中文构建和进程保护回归，待集成检查 |
+| `OBS-050` | 中文环境下开发与打包脚本无法解析进程快照 | Medium | `resolved` | 2026-12-24，`fa470a0` 中文构建、Duo Live 启动与进程保护回归通过 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1721,8 +1721,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-050：中文环境下开发与打包脚本无法解析进程快照
 
-- 状态：`investigating`，Medium，2026-12-24。TRD 08「开发与集成验证」：发布前必须识别活动实例，Live 仅接管当前工作树指定设备。`24720f4` 中文环境 `make dev-live` 报 `invalid process snapshot row`。
+- 状态：`resolved`，Medium，2026-12-24。TRD 08「开发与集成验证」：发布前必须识别活动实例，Live 仅接管当前工作树指定设备。`24720f4` 中文环境 `make dev-live` 报 `invalid process snapshot row`。
 - 根因：`Scripts/dev-rebuild-live` 复用 `Scripts/package-app` 的进程快照，macOS `ps` 的 `lstart` 在中文环境下输出四段而非五段，既会使短行报错，也可能错切带参数的命令。纯 `C` 环境又会转义中文路径，影响身份匹配。
 - 修复 `fa470a0`：仅共享 `/bin/ps` 子进程使用 `en_US.UTF-8` 并按 UTF-8 解码，保留原有解析、身份复核及拒绝覆盖逻辑，不改变调用方环境。真实 `ps` 回归在旧版复现中文解析失败和 `C` 环境漏识别；修复后中文、英文、`C` 环境均能完整识别含中文与空格的测试进程路径、拒绝覆盖活动实例，截断行仍拒绝。
-- `LC_ALL=zh_CN.UTF-8` 下 `Tests/Tooling/test_iteration.py` 9 项、`dev-rebuild-live --self-test` 6 项、`package-app --self-test` 32 项及 `make dev` 通过。Live 空闲目标启动前检查通过；实际 `make dev-live` 正确识别 Duo 已被全局 Runtime 占用，拒绝接管，未中断原会话。不计为 Live 窗口启动通过，未执行正式发布。
-- 唯一下一动作：在 main 合并后执行 `make build` 和 `make check`，核对集成结果。
+- `LC_ALL=zh_CN.UTF-8` 下 `Tests/Tooling/test_iteration.py` 9 项、`dev-rebuild-live --self-test` 6 项、`package-app --self-test` 32 项及 `make dev` 通过。Duo 被全局 Runtime 占用时按预期拒绝接管；其退出后在 main `d49f6fc` 同一中文环境下直接运行 `make dev-live` 达到 `liveReady`，GUIHost 身份匹配，Runtime 为 `full`，测试会话清理成功。开发包 appContentHash `1925f30f507f6ed8bff074af3bf20f4f551aeb2cc8efe1a59bd638b15dcd146d`，未执行正式发布。
+- `d49f6fc` 合并后 `make build`、`make check` 通过（5 项条件性测试跳过）。本机 `build/observations/obs050/check.log` SHA-256 `b07c015305d117fb1ae1104a08a29db7bbcdc72630eb27eb67f8857423e7f4a5`。
