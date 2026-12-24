@@ -1789,3 +1789,4 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 关闭条件：仅绑定会话音频可播放；无音源、权限或播放失败时 Off 且非模态提示，旧回调不得影响新窗口；自动化覆盖隔离、失败与释放，候选包双机反序听音、各窗口独立开关且无串音。下一步：补回归并修复同源选择与状态反馈。
 - 合同 `662ee00`。旧实现上新测试复现未绑定音源时点击、重建工具栏仍为选中，以及独立 Helper 可接收任意输入 ID（`red.log`）。改为直接复用屏幕采集会话，校验输入对象、lease 的 sourceID/epoch 和 bound 角色，移除外部音源猜测和 Helper 入口；播放失败仅复位对应窗口并隔离旧回调。下一步：定向回归、隔离组包及双机听音。
 - `make quick SWIFT_FILTER=PulsePhoneGUIHostTests`：234 项通过，0 失败（`gui-final.log`），含真实离线工具栏、非同源/缺失端口、双源与旧 epoch、播放器失败/重试/关闭。`make verify-structure` 及 SDK 边界通过。未替代双机听音。
+- 实现及测试 `98904ef`，加跑 `PulsePhoneMediaTests` 28 项通过（`media.log`；与 GUIHost 合计 262 个不同测试）。`Scripts/test-package --copy matrix` 独立构建 clean `98904ef` 0.2.6 (1)，内容哈希 `5284a6f0edf75f295bdf5708a6143d2fd49b4dea8a4d82d42592cabbd9bb976a`（`.pulsephone-local/obs060/app`、`assemble.log`）。严格验签、version 通过，旧音频 Helper 参数加虚拟输入在包入口返回 invalidArgument / 2。旧 `build/dev` 在用未替换，未执行发布或重跑完整集成 Gate。仍为 `investigating`；唯一下一步：owner 退出旧 Live，使用该隔离包在普通机先开预览再开 Duo 和反序两种场景验证可听、独立静音与无串音。
