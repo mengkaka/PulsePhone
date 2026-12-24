@@ -412,30 +412,21 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         })
         Self.retainedHeadlessWindows.append(window)
         let toolbar = try await expandedToolbar(in: window)
-        let rotateItem = try XCTUnwrap(controller.toolbar(
-            toolbar,
-            itemForItemIdentifier: NSToolbarItem.Identifier(
-                "\(identifier)::device.rotate"
-            ),
-            willBeInsertedIntoToolbar: true
-        ))
-        let lockItem = try XCTUnwrap(controller.toolbar(
-            toolbar,
-            itemForItemIdentifier: NSToolbarItem.Identifier(
-                "\(identifier)::button.lock"
-            ),
-            willBeInsertedIntoToolbar: true
-        ))
+        let rotateItem = try installedItem("device.rotate", in: toolbar, windowID: identifier)
+        let lockItem = try installedItem("button.lock", in: toolbar, windowID: identifier)
         XCTAssertFalse(rotateItem.isEnabled)
         XCTAssertEqual(rotateItem.toolTip, "Rotate: displayGeometryUnavailable")
 
         let lockButton = try XCTUnwrap(lockItem.view as? NSButton)
         lockButton.performClick(nil)
         try await waitUntil {
-            session.availabilityCallCount >= 2
-                && rotateItem.isEnabled
-                && rotateItem.toolTip == "Rotate"
-                && (rotateItem.view as? NSButton)?.isEnabled == true
+            guard let current = toolbar.items.first(where: {
+                $0.itemIdentifier == rotateItem.itemIdentifier
+            }) else { return false }
+            return session.availabilityCallCount >= 2
+                && current.isEnabled
+                && current.toolTip == "Rotate"
+                && (current.view as? NSButton)?.isEnabled == true
         }
 
         let refreshedSizingDelegate = window.delegate
@@ -3072,7 +3063,6 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         ))
         XCTAssertTrue(window.makeFirstResponder(interaction))
         let button = try await keyboardButton(
-            controller: controller,
             window: window,
             identifier: identifier
         )
@@ -3268,7 +3258,6 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         ))
         XCTAssertTrue(window.makeFirstResponder(interaction))
         let button = try await keyboardButton(
-            controller: controller,
             window: window,
             identifier: identifier
         )
@@ -3315,19 +3304,21 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
 
     @MainActor
     private func keyboardButton(
-        controller: ProductionGUIHostWindowController,
         window: NSWindow,
         identifier: String
     ) async throws -> NSButton {
         let toolbar = try await expandedToolbar(in: window)
-        let item = try XCTUnwrap(controller.toolbar(
-            toolbar,
-            itemForItemIdentifier: NSToolbarItem.Identifier(
-                "\(identifier)::gui.keyboardCapture.toggle"
-            ),
-            willBeInsertedIntoToolbar: true
-        ))
+        let item = try installedItem("gui.keyboardCapture.toggle", in: toolbar, windowID: identifier)
         return try XCTUnwrap(item.view as? NSButton)
+    }
+
+    @MainActor
+    private func installedItem(
+        _ command: String, in toolbar: NSToolbar, windowID: String
+    ) throws -> NSToolbarItem {
+        // Asking the delegate to manufacture an extra item replaces its update
+        // target. Observe the same item AppKit installed after the resize instead.
+        try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "\(windowID)::\(command)" })
     }
 
     @MainActor
@@ -3336,9 +3327,18 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         let toolbar = try XCTUnwrap(window.toolbar)
+        // Let the initial reservation reconcile its adopted width before we
+        // expand the test window. A late resize would replace the controls.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
         var frame = window.frame
         frame.size.width = max(frame.width, 720)
         window.setFrame(frame, display: false)
+        // A headless window can defer the resize notification until the next event.
+        window.delegate?.windowDidResize?(Notification(
+            name: NSWindow.didResizeNotification, object: window
+        ))
         return toolbar
     }
 
