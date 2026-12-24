@@ -61,7 +61,7 @@ deferred -> ready -> verifying
 | `DV-018` | 0.2.4全局生产包在iOS18.7.8的前台覆盖安装与Lock补验 | Exact candidate device acceptance | `deferred` | 00008101-000928EC3E38001E重新出现在USB列表且可运行ENV Probe |
 | `DV-019` | 高位ECID设备在正式包上的`device prepare` | Extended device validation | `deferred` | 提供一台`UniqueChipID`高位（无符号值不小于2^63）的iOS 17+ USB设备 |
 | `DV-020` | iPad目标兼容矩阵：`devices`、显式`--udid`与全部Product Action | Target compatibility / device class extension | `deferred` | 提供一台可解锁并通过USB连接的iPad，并记录exact model/productType与iPadOS build |
-| `DV-021` | Duo 折叠外屏与切屏后 Live 边缘手势 | Extended device validation | `deferred` | 可由操作者在同一 Live 中物理折叠、再展开 Duo |
+| `DV-021` | Duo 折叠外屏与切屏后 Live 边缘手势 | Extended device validation | `verified` | 2026-12-24，用户确认同一 Live 内展开、折叠、再展开及普通触控均通过 |
 
 ## 4. 暂缓项
 
@@ -303,5 +303,6 @@ Default Product Delivery的上一阶段实施台账已经封存。本文所有�
 
 ### DV-021 Duo 折叠外屏与切屏后 Live 边缘手势
 
-- 2026-12-24，`deferred` / `notTested`。OBS-049、TRD 06 §27.1.4。`a167b3f` 展开内屏已实测，换屏释放和新手势选择有自动化覆盖；本轮没有操作者物理折叠，不能据此判定外屏实机通过。
-- 恢复时记录包含该修复的 commit、包哈希、设备与系统版本。在同一 Live 内折叠，画面稳定后从计算器底边上滑，核对退出和普通点击；再展开复测。记录设备画面结果和哈希。通过标为 `verified`；失败转 OBS，不能以请求成功代替可见效果。
+- 2026-12-24，`verified`。关联 OBS-049、TRD 06 §27.1.4。USB iPhone Duo，iOS 27.3 (24C69)；main `a7da02e4c0e1980f5366c9b10f3c10f124820262`（含修复 `a167b3f`），`make dev-live` 本地开发包，appContentHash `9543e1edb4c13d9143026e93e19b4c084e50763635335bf2f1812a7961d99ca6`。
+- 用户在同一 Live 窗口人工验收并明确反馈“全部通过”：展开内屏和折叠外屏均能从底边上滑返回主屏幕、上滑停顿进入多任务；折叠后再次展开，无需重启 Live，手势仍有效；普通触控正常。
+- `liveReady` 与本地包哈希核对一致。可见效果依据用户反馈，本轮未另采集折叠截图；OBS-049 中的截图仅对应此前展开测试。此记录不代表全局安装包或正式发布验收。
