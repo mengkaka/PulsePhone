@@ -1399,6 +1399,9 @@ public struct PulsePhoneCLIProcess: Sendable {
                         details: details
                     )
                 }
+            case let error as PulsePhoneError:
+                return try standardFailure(code: Self.sdkErrorCode(error), commandID: commandID,
+                                           target: target, adapter: adapter)
             case let error as RuntimeClientError:
                 return try standardFailure(
                     code: Self.runtimeErrorCode(error),
@@ -1801,6 +1804,10 @@ public struct PulsePhoneCLIProcess: Sendable {
                 )
             }
         }
+        if let error = error as? PulsePhoneError {
+            return try standardFailure(code: Self.sdkErrorCode(error), commandID: commandID,
+                                       target: target, adapter: adapter)
+        }
         if let error = error as? RuntimeClientError {
             return try standardFailure(
                 code: Self.runtimeErrorCode(error),
@@ -2044,6 +2051,22 @@ public struct PulsePhoneCLIProcess: Sendable {
         var publicArguments = arguments
         publicArguments.removeSubrange(index...(index + 1))
         return (publicArguments, canonical)
+    }
+
+    // Do not render SDK descriptions: they can contain local paths or device data.
+    private static func sdkErrorCode(_ error: PulsePhoneError) -> String {
+        switch error {
+        case .invalidAppPath: "unsafeHostPath"
+        case .appNotFound, .missingRuntime, .missingDirectHelper, .runtimeUnavailable: "runtimeFailed"
+        case .incompatibleApp, .incompatibleRuntime: "incompatibleRuntime"
+        case .targetMismatch, .protocolViolation: "protocolViolation"
+        case .cancelled: "interrupted"
+        case .partial: "partialFailure"
+        case .operationFailed(let code, _), .notCommitted(let code):
+            GeneratedStandardErrorRegistry.descriptors.contains { $0.code.rawValue == code } ? code : "backendFailed"
+        case .deviceNotFound, .invalidUDID, .timedOut, .transportFailure, .outcomeUnknown, .internalFailure:
+            error.code
+        }
     }
 
     private static func runtimeErrorCode(_ error: RuntimeClientError) -> String {

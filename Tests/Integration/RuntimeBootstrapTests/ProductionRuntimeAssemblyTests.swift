@@ -9271,7 +9271,7 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         _ = try sdk.attach()
         func gesture(_ state: PulsePhoneLiveState, orientation: PulsePhoneOrientation = .landscapeRight) throws {
             try sdk.withPointer(state: state, logicalWidth: 2532, logicalHeight: 1170,
-                                orientation: orientation, x: 0.25, y: 0.5) { move in try move(0.5, 0.6) }
+                                orientation: orientation, x: 0.25, y: 0.5) { move in try move(1e-6, 0.6) }
         }
         let cold = try sdk.state()
         XCTAssertEqual(cold.geometryRevision, 0)

@@ -99,7 +99,11 @@ final class SDKInstallationTests: XCTestCase {
         try live.close()
         let stop = try await device.stopRuntimeIfIdle()
         XCTAssertEqual(stop.disposition, "stopped")
+        XCTAssertEqual(stop.commitState, "committed")
         closed = true
+        let absent = try await device.stopRuntimeIfIdle()
+        XCTAssertEqual(absent.disposition, "alreadyStopped")
+        XCTAssertEqual(absent.commitState, "notCommitted")
         let after = try await device.runtimeStatus()
         XCTAssertNil(after)
     }

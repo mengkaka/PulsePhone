@@ -150,6 +150,49 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         XCTAssertEqual(keyboard.arguments, ["windowID": "window"])
     }
 
+    func testDispatcherMapsSDKFailuresAtDiscoveryAndExecution() throws {
+        let cases: [(PulsePhoneError, String, Int32)] = [
+            (.invalidAppPath, "unsafeHostPath", 4),
+            (.appNotFound("private-path"), "runtimeFailed", 4),
+            (.missingDirectHelper, "runtimeFailed", 4),
+            (.incompatibleRuntime, "incompatibleRuntime", 4),
+            (.targetMismatch, "protocolViolation", 4),
+            (.outcomeUnknown(commandID: "button.home", commitState: "unknown"), "outcomeUnknown", 7),
+            (.cancelled(commandID: "button.home"), "interrupted", 130),
+            (.operationFailed(code: "deviceDisconnected", message: "private-path"), "deviceDisconnected", 6),
+        ]
+        for (failure, code, exit) in cases {
+            let cli = fixtureCLI(makeStaticSurface: Self.staticSurface,
+                makeQueries: { LocalDeviceQueries(snapshot: try Self.snapshot()) },
+                runtimeRequest: { _, _, _, _, _ in throw failure })
+            let output = cli.run(arguments: ["button", "home", "--udid", "AAAA", "--json"])
+            let envelope = existingEnvelope(output)
+            XCTAssertEqual((envelope["error"] as? [String: Any])?["code"] as? String, code)
+            XCTAssertEqual(output.exitCode, exit, code)
+            XCTAssertFalse(output.chunk.stdout.joined().contains("private-path"))
+            if code == "outcomeUnknown" || code == "interrupted" {
+                XCTAssertEqual((envelope["metadata"] as? [String: Any])?["runtimeMayContinue"] as? Bool, true)
+            }
+        }
+        let discovery = fixtureCLI(makeStaticSurface: Self.staticSurface, makeQueries: { throw PulsePhoneError.incompatibleRuntime })
+        let envelope = existingEnvelope(discovery.run(arguments: ["devices", "--json"]))
+        XCTAssertEqual((envelope["error"] as? [String: Any])?["code"] as? String, "incompatibleRuntime")
+    }
+
+    func testSDKSmallCoordinatesExpandWithoutRounding() throws {
+        XCTAssertEqual(try PulsePhoneAction.tap(x: 1e-18, y: 1.23e-6).plan().arguments["point"],
+                       "0.000000000000000001,0.00000123")
+        for action in [PulsePhoneAction.swipe(fromX: 1e-5, fromY: 1, toX: 0, toY: 1e-7, durationMilliseconds: 100),
+                       .drag(fromX: 1e-5, fromY: 1, toX: 0, toY: 1e-7, durationMilliseconds: 100)] {
+            let arguments = try action.plan().arguments
+            XCTAssertEqual(arguments["from"], "0.00001,1")
+            XCTAssertEqual(arguments["to"], "0,0.0000001")
+        }
+        for invalid in [1e-19, -1e-6, .infinity, .nan, 1.0000000000000002] {
+            XCTAssertThrowsError(try PulsePhoneAction.tap(x: invalid, y: 1).plan())
+        }
+    }
+
     func testSDKAndProductionDispatcherUseSameDeviceActions() async throws {
         let target = try CanonicalUDID(canonicalString: "AAAA")
         let cases: [(PulsePhoneAction, [String])] = [

@@ -17,6 +17,20 @@ public enum PulsePhoneAction: Sendable {
     case launch(bundleID: String, environment: [String: String] = [:])
     case install(ipaAt: String), uninstall(bundleID: String)
 
+    // Expand the shortest round-tripping spelling, never round a tiny positive
+    // value down to an edge. ArgumentNormalizer still enforces range and scale.
+    private static func coordinate(_ value: Double) -> String {
+        let text = String(value)
+        guard value > 0, value < 1, let e = text.firstIndex(of: "e"),
+              let exponent = Int(text[text.index(after: e)...]), exponent < 0 else { return text }
+        let digits = text[..<e].filter { $0 != "." }
+        return "0." + String(repeating: "0", count: -exponent - 1) + digits
+    }
+
+    private static func point(_ x: Double, _ y: Double) -> String {
+        "\(coordinate(x)),\(coordinate(y))"
+    }
+
     func plan() throws -> DeviceAction {
         switch self {
         case .home: try DeviceAction(.home)
@@ -25,9 +39,9 @@ public enum PulsePhoneAction: Sendable {
         case .volumeUp: try DeviceAction(.volumeUp)
         case .volumeDown: try DeviceAction(.volumeDown)
         case .mute: try DeviceAction(.mute)
-        case let .tap(x, y): try DeviceAction(.tap, ["point": "\(x),\(y)"])
-        case let .swipe(x, y, u, v, ms): try DeviceAction(.swipe, ["from": "\(x),\(y)", "to": "\(u),\(v)", "durationMs": String(ms)])
-        case let .drag(x, y, u, v, ms): try DeviceAction(.drag, ["from": "\(x),\(y)", "to": "\(u),\(v)", "durationMs": String(ms)])
+        case let .tap(x, y): try DeviceAction(.tap, ["point": Self.point(x, y)])
+        case let .swipe(x, y, u, v, ms): try DeviceAction(.swipe, ["from": Self.point(x, y), "to": Self.point(u, v), "durationMs": String(ms)])
+        case let .drag(x, y, u, v, ms): try DeviceAction(.drag, ["from": Self.point(x, y), "to": Self.point(u, v), "durationMs": String(ms)])
         case .rotate(let direction): try DeviceAction(.rotate, ["direction": direction.rawValue])
         case .type(let text): try DeviceAction(.type, ["text": text])
         case .clearText: try DeviceAction(.clear)

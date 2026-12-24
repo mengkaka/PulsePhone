@@ -1740,3 +1740,16 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 ## OBS-054：损坏的 Runtime 回复丢失未知结果分类
 
 - 2026-12-24，`resolved`，Medium，TRD 10 §3。与 OBS-053 同批红测（`b2-red.log`），已收到业务请求的 peer 返回损坏帧头或不完整 JSON，codec/parser 异常均被降为 internalFailure。本提交在回复解码处归一为 invalidResponse，解码失败关闭随帧转移的 FD。`testPrepareMalformedTerminalIsUnknown` 验证两者均为 outcomeUnknown、runtimeMayContinue、无重放；坏 hello 不提交，按协议错误处理。
+
+## OBS-055：CLI 将 SDK 失败降为 internalFailure
+
+- 2026-12-24，`resolved`，Medium，TRD 10 §3。`632dc60` 后 dispatcher 注入安装、兼容和操作失败，发现与执行均落入 generic internalFailure，且错误描述可能携带原始上下文。本提交按 `d31e01d` 统一映射 registry，保留退出码及未知结果/中断的 continuation 投影，不回显路径或自由文本。`testDispatcherMapsSDKFailuresAtDiscoveryAndExecution` 通过。
+
+## OBS-056：SDK 小坐标被科学计数法误拒
+
+- 2026-12-24，`resolved`，Medium，TRD 10 §3。`1e-18` 与 `1e-5` 插值触发 invalid(point.x/from.x)。本提交仅展开 SDK 的十进制负指数，不改 CLI 词法或原 18 位精度限制。`testSDKSmallCoordinatesExpandWithoutRounding` 覆盖 tap/swipe/drag 和拒绝超精度、非有限及越界值；OBS-052 socket 用例同时验证小坐标 move。
+
+## OBS-057：已停止 Runtime 的 SDK 结果误报本次提交
+
+- 2026-12-24，`resolved`，Low，TRD 06、10 §3。合成离线目标重复 stop，零停止数继承默认 committed。本提交按实际停止数投影；`testColdSessionBootstrapsRealRuntimeAndRejectsMissingTarget` 验证 `stopped/committed`、`alreadyStopped/notCommitted`，之后仍 absent。
+- OBS-052～057 定向收尾：本地 `.pulsephone-local/` 中 `n134-red.log` 为后三项修复前证据；`sdk-last-filter`、`sdk-last.log` 为最终 `make quick` 88 项通过、无跳过（安装测试使用现有 `build/dev/PulsePhone.app`，非新构建）；`b1-go.log` 为 CoreDevice Touchscreen/TouchTarget/PointerStream 4 项通过；`sdk-last-structure.log` 为 `make verify-structure` 与 SDK boundary 通过。未做完整分支回归或新增实体操作。

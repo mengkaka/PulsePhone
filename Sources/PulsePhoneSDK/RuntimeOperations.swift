@@ -45,7 +45,8 @@ extension PulsePhoneDevice {
             let backend = try ProductionRuntimeStopBackend(runtimeClient: client,
                 runtimeExecutablePath: host.identity.bundlePath + "/Contents/Helpers/PulsePhoneRuntime")
             let result = try DeviceRuntimeStop(backend: backend).run(canonicalUDID: canonicalUDID, allowRetirement: false)
-            return PulsePhoneOperationResult(commandID: "runtime.stop", disposition: result.disposition)
+            return PulsePhoneOperationResult(commandID: "runtime.stop", disposition: result.disposition,
+                commitState: result.stoppedTargetCount == 0 ? "notCommitted" : "committed")
         } catch RuntimeStopCommandError.runtimeBlocked {
             throw PulsePhoneError.notCommitted(code: "controlBusy")
         } catch RuntimeStopCommandError.generationBusy(.incompatible) {
