@@ -13,7 +13,6 @@ enum ProductionSourceCaptureRole: String, Sendable {
 }
 
 protocol ProductionSourceCaptureBackend: AnyObject, Sendable {
-    var audioDeviceUniqueID: String? { get }
     var hasAudioOutput: Bool { get }
     var isRunning: Bool { get }
     func reconfigure(
@@ -176,13 +175,6 @@ final class ProductionSourceCaptureCoordinator: @unchecked Sendable {
         lock.withLock { entries[key] }?.hasAudioOutput(token: token) == true
     }
 
-    fileprivate func audioDeviceUniqueID(
-        key: ProductionSourceCaptureKey,
-        token: UUID
-    ) -> String? {
-        lock.withLock { entries[key] }?.audioDeviceUniqueID(token: token)
-    }
-
     fileprivate func release(key: ProductionSourceCaptureKey, token: UUID) {
         lock.withLock {
             guard let entry = entries[key] else { return }
@@ -274,17 +266,6 @@ final class ProductionSourceCaptureLease: @unchecked Sendable {
     var hasAudioOutput: Bool {
         lock.withLock {
             !released && coordinator?.hasAudioOutput(key: key, token: token) == true
-        }
-    }
-
-    var audioDeviceUniqueID: String? {
-        lock.withLock { () -> String? in
-            guard !released else { return nil }
-            let value: String? = coordinator?.audioDeviceUniqueID(
-                key: key,
-                token: token
-            )
-            return value
         }
     }
 
@@ -482,13 +463,8 @@ private final class CaptureEntry: @unchecked Sendable {
     }
 
     func hasAudioOutput(token: UUID) -> Bool {
-        condition.withLock { consumers[token] != nil && capture.hasAudioOutput }
-    }
-
-    func audioDeviceUniqueID(token: UUID) -> String? {
-        condition.withLock {
-            consumers[token] != nil ? capture.audioDeviceUniqueID : nil
-        }
+        let bound = condition.withLock { state == .running && consumers[token]?.role == .bound }
+        return bound && capture.hasAudioOutput
     }
 
     func dispatchFrame(generation: UUID, sample: AVFoundationVideoFrameSample) {
@@ -506,7 +482,7 @@ private final class CaptureEntry: @unchecked Sendable {
             guard self.generation == generation,
                   state == .running || state == .starting
             else { return [] }
-            return consumers.values.compactMap(\.audioHandler)
+            return consumers.values.compactMap { $0.role == .bound ? $0.audioHandler : nil }
         }
         for handler in handlers { handler(sample) }
     }

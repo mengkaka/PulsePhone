@@ -352,15 +352,11 @@ public enum GUIHostProcessEntrypoint {
 
     public static func handles(_ arguments: [String]) -> Bool {
         arguments.first == roleArgument
-            || AudioPreviewHelperProcessEntrypoint.handles(arguments)
             || ProductionPerformanceCollectionEntrypoint.handles(arguments)
             || ProductionVideoSourceHandoffEntrypoint.handles(arguments)
     }
 
     public static func run(arguments: [String]) -> Int32 {
-        if AudioPreviewHelperProcessEntrypoint.handles(arguments) {
-            return AudioPreviewHelperProcessEntrypoint.run(arguments: arguments)
-        }
         if ProductionPerformanceCollectionEntrypoint.handles(arguments) {
             return ProductionPerformanceCollectionEntrypoint.run(arguments: arguments)
         }

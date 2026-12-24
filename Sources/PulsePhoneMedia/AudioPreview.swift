@@ -48,22 +48,22 @@ public struct AudioPreview: Equatable, Sendable {
         microphoneAuthorization: GUIAuthorizationState
     ) throws {
         guard microphoneAuthorization == .authorized else {
-            state = .stopped
+            stop()
             throw AudioPreviewError.microphoneUnauthorized
         }
         let resolved: VideoResolvedSource
         switch resolution {
         case .ambiguous:
-            state = .stopped
+            stop()
             throw AudioPreviewError.ambiguousSource
         case .mapped(let value):
             resolved = value
         case .unavailable:
-            state = .stopped
+            stop()
             throw AudioPreviewError.sourceUnavailable
         }
         guard resolved.canonicalUDID == canonicalUDID else {
-            state = .stopped
+            stop()
             throw AudioPreviewError.sourceUnavailable
         }
         state = .playing(route: AudioPreviewRoute(
@@ -88,12 +88,12 @@ public struct AudioPreview: Equatable, Sendable {
     ) -> Bool {
         guard case .playing(let current) = state else { return false }
         guard case .mapped(let resolved) = resolution else {
-            state = .stopped
+            stop()
             return true
         }
         let next = AudioPreviewRoute(resolvedSource: resolved)
         guard next == current else {
-            state = .stopped
+            stop()
             return true
         }
         return false
@@ -106,11 +106,17 @@ public struct AudioPreview: Equatable, Sendable {
         guard canonicalUDID == self.canonicalUDID, isPlaying else {
             return false
         }
-        state = .stopped
+        stop()
         return true
     }
 
+    private mutating func stop() {
+        if isMacOutputEnabled { try? toggleMute() }
+        state = .stopped
+    }
+
     public mutating func fail(reason: String) {
+        stop()
         state = .failed(reason: reason)
     }
 }

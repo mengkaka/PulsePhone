@@ -6,6 +6,18 @@ import PulsePhoneSharedDefinitions
 import XCTest
 
 final class VideoBindingTests: XCTestCase {
+    func testAudioPortsMustBelongToExactScreenInput() {
+        let screen = NSObject()
+        let owns = ProductionAVFoundationVideoCapture.ownsAudioPorts
+        XCTAssertTrue(owns(screen, [screen]))
+        XCTAssertFalse(owns(screen, []))
+        let aggregate = NSObject(), microphone = NSObject(), otherPhone = NSObject()
+        for unrelated in [aggregate, microphone, otherPhone] {
+            XCTAssertFalse(owns(screen, [unrelated]))
+            XCTAssertFalse(owns(screen, [screen, unrelated]))
+        }
+    }
+
     func testCapturePrefersEightBitDecodedPixelFormats() {
         let fallback: OSType = 0x78343230
         XCTAssertEqual(

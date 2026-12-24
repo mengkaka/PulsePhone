@@ -257,6 +257,98 @@ final class ProductionSourceCaptureCoordinatorTests: XCTestCase {
         XCTAssertEqual(harness.stopCount, 1)
     }
 
+    func testOnlyBoundAudioSinkReceivesItsSourceAndEpoch() throws {
+        let harness = try CaptureCoordinatorHarness()
+        let coordinator = ProductionSourceCaptureCoordinator(captureFactory: harness.factory)
+        func sink(_ source: String, _ epoch: UInt64, _ role: ProductionSourceCaptureRole,
+                  _ count: LockedInteger) throws -> ProductionSourceCaptureLease {
+            let lease = try coordinator.acquire(
+                sourceID: source, sourceEpoch: epoch, role: role,
+                frameHandler: { _ in }, audioHandler: { _ in count.increment() }
+            )
+            try lease.start()
+            return lease
+        }
+        let a = LockedInteger(), b = LockedInteger(), probe = LockedInteger()
+        let first = try sink("phone", 1, .bound, a)
+        let preview = try sink("phone", 1, .chooserPreview, probe)
+        let second = try sink("duo", 1, .bound, b)
+        XCTAssertTrue(first.hasAudioOutput)
+        XCTAssertFalse(preview.hasAudioOutput)
+        harness.emitAudio(backend: 0)
+        XCTAssertEqual([a.value, b.value, probe.value], [1, 0, 0])
+        harness.emitAudio(backend: 1)
+        XCTAssertEqual([a.value, b.value, probe.value], [1, 1, 0])
+        first.stop()
+        let rebound = try sink("phone", 2, .bound, a)
+        harness.emitAudio(backend: 0)
+        XCTAssertEqual([a.value, b.value, probe.value], [1, 1, 0])
+        harness.emitAudio(backend: 2)
+        XCTAssertEqual([a.value, b.value, probe.value], [2, 1, 0])
+        preview.stop()
+        second.stop()
+        rebound.stop()
+    }
+
+    func testBoundAudioFailureRetryMuteAndSessionStop() throws {
+        let harness = try CaptureCoordinatorHarness()
+        let coordinator = ProductionSourceCaptureCoordinator(captureFactory: harness.factory)
+        let target = try CanonicalUDID(canonicalString: "OBS060-LIVE-AUDIO")
+        let mapping = ProductionVideoSourceMapping(
+            connectionEpoch: 7,
+            geometry: try DisplayGeometryDTO(
+                connectionEpoch: 7, geometryRevision: 1, logicalHeight: 32,
+                logicalWidth: 16, orientation: .portrait
+            ),
+            mappingProofID: "operator-proof", sourceEpoch: 7, sourceID: harness.sourceID
+        )
+        let inventory = try VideoSourceInventory(inventoryRevision: 1, sources: [
+            try VideoSourceDescriptor(sourceID: harness.sourceID, sourceEpoch: 7,
+                                      activeFormatWidth: 16, activeFormatHeight: 32),
+        ])
+        func bind(_ source: String, _ epoch: UInt64) throws -> ProductionBoundVideoSession {
+            let lease = try coordinator.acquire(
+                sourceID: source, sourceEpoch: epoch, role: .liveProbe, frameHandler: { _ in }
+            )
+            try lease.start()
+            return try ProductionBoundVideoSession.start(
+                target: target, mapping: mapping, captureLease: lease, inventory: inventory
+            )
+        }
+        let session = try bind(harness.sourceID, 7)
+        defer { session.stop() }
+        XCTAssertThrowsError(try bind("other", 7))
+        XCTAssertThrowsError(try bind(harness.sourceID, 6))
+        XCTAssertThrowsError(try session.startAudio(makePlayer: {
+            throw CaptureCoordinatorTestError.fixture
+        }, onFailure: { XCTFail("startup failure is synchronous") }))
+        let failures = LockedInteger()
+        let broken = StubAudioPlayer(fails: true)
+        try session.startAudio(makePlayer: { broken }, onFailure: { failures.increment() })
+        harness.emitAudio(backend: 0)
+        harness.emitAudio(backend: 0)
+        XCTAssertEqual(failures.value, 1)
+        XCTAssertEqual(broken.stops, 1)
+        let player = StubAudioPlayer()
+        try session.startAudio(makePlayer: { player }, onFailure: { failures.increment() })
+        harness.emitAudio(backend: 0)
+        session.stopAudio()
+        harness.emitAudio(backend: 0)
+        XCTAssertEqual(player.frames, 1)
+        XCTAssertEqual(player.stops, 1)
+        let final = StubAudioPlayer()
+        try session.startAudio(makePlayer: { final }, onFailure: { failures.increment() })
+        session.stop()
+        harness.emitAudio(backend: 0)
+        XCTAssertEqual(final.stops, 1)
+        XCTAssertEqual(final.frames, 0)
+        XCTAssertEqual(failures.value, 1)
+        XCTAssertThrowsError(try session.startAudio(makePlayer: {
+            XCTFail("no player after close")
+            return final
+        }, onFailure: {}))
+    }
+
     func testSameSourceUsesOneBackendAndStopsAfterLastConsumer() throws {
         let harness = try CaptureCoordinatorHarness()
         let coordinator = ProductionSourceCaptureCoordinator(
@@ -552,6 +644,19 @@ final class ProductionSourceCaptureCoordinatorTests: XCTestCase {
     }
 }
 
+private final class StubAudioPlayer: AudioPreviewPlaying {
+    let fails: Bool
+    var frames = 0
+    var stops = 0
+    init(fails: Bool = false) { self.fails = fails }
+    func enqueue(sampleBuffer: CMSampleBuffer) throws -> Bool {
+        if fails { throw CaptureCoordinatorTestError.fixture }
+        frames += 1
+        return true
+    }
+    func stop() { stops += 1 }
+}
+
 private final class CaptureCoordinatorHarness: @unchecked Sendable {
     let sourceID = String(repeating: "a", count: 64)
 
@@ -560,6 +665,7 @@ private final class CaptureCoordinatorHarness: @unchecked Sendable {
     private var frameHandlers = [
         ProductionAVFoundationVideoSourceCatalog.FrameHandler
     ]()
+    private var audioHandlers = [ProductionAVFoundationVideoSourceCatalog.AudioHandler?]()
     private let changedSampleBuffer: CMSampleBuffer
     private var nextFrameSequence: UInt64 = 1
     private let sampleBuffer: CMSampleBuffer
@@ -571,7 +677,7 @@ private final class CaptureCoordinatorHarness: @unchecked Sendable {
     }
 
     var factory: ProductionSourceCaptureCoordinator.CaptureFactory {
-        { [self] _, _, frameHandler, _ in
+        { [self] _, _, frameHandler, audioHandler in
             let emitsFrameOnStop = lock.withLock { self.emitsFrameOnStop }
             let onStop: (@Sendable () -> Void)?
             if emitsFrameOnStop {
@@ -585,6 +691,7 @@ private final class CaptureCoordinatorHarness: @unchecked Sendable {
             lock.withLock {
                 backends.append(backend)
                 frameHandlers.append(frameHandler)
+                audioHandlers.append(audioHandler)
             }
             return backend
         }
@@ -606,6 +713,12 @@ private final class CaptureCoordinatorHarness: @unchecked Sendable {
         )
         for handler in handlers { handler(sample) }
         return sample.sampleBuffer
+    }
+
+    // The fake sink only counts deliveries; no audio is captured or rendered.
+    func emitAudio(backend: Int) {
+        let handler = lock.withLock { audioHandlers[backend] }
+        handler?(sampleBuffer)
     }
 
     func stopBackendOutsideCoordinator() {
@@ -722,8 +835,7 @@ private final class CaptureCoordinatorBackend:
         self.onStop = onStop
     }
 
-    var audioDeviceUniqueID: String? { nil }
-    var hasAudioOutput: Bool { false }
+    var hasAudioOutput: Bool { isRunning }
     var isRunning: Bool { lock.withLock { running } }
 
     func start() throws {

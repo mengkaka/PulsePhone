@@ -5,7 +5,6 @@ import Dispatch
 import Foundation
 import OSLog
 import enum PulsePhoneClientCore.AtomicOutputFileError
-import enum PulsePhoneClientCore.GUIAuthorizationState
 import struct PulsePhoneClientCore.LiveAttachment
 import enum PulsePhoneClientCore.LocalDeviceFactsProbeError
 import enum PulsePhoneClientCore.LocalDeviceQueryError
@@ -2948,6 +2947,7 @@ public final class ProductionGUIHostWindowController:
             commandID: commandID
         )
         item.toolTip = Self.toolbarToolTip(slot)
+        item.state = slot.selected == true ? .on : .off
         return item
     }
 
@@ -3009,23 +3009,8 @@ public final class ProductionGUIHostWindowController:
         case "gui.keyboardCapture.toggle":
             toggleKeyboardCapture(in: state)
         case "gui.previewAudioMute.toggle":
-            Self.audioPreviewLogger.notice(
-                "action=toggle videoSession=\(state.videoSession != nil, privacy: .public) available=\(state.videoSession?.audioAvailable == true, privacy: .public)"
-            )
-            if (try? state.audioPreview.toggleMacOutput()) != nil {
-                state.videoSession?.setAudioMuted(
-                    !state.audioPreview.isMacOutputEnabled
-                )
-                try? state.toolbarModel?.setLocalToggle(
-                    commandID: commandID,
-                    selected: state.audioPreview.isMacOutputEnabled
-                )
-                let updatedState: NSControl.StateValue = state.audioPreview.isMacOutputEnabled
-                    ? .on
-                    : .off
-                sender?.state = updatedState
-                state.toolbarButtons[commandID]?.state = updatedState
-            }
+            toggleAudioPreview(in: state)
+            sender?.state = state.audioPreview.isMacOutputEnabled ? .on : .off
         case "app.install":
             chooseIPAAndSubmit(in: state)
         case "device.rotate":
@@ -4438,11 +4423,6 @@ public final class ProductionGUIHostWindowController:
                     current.identityPlaceholderVisible = false
                     self.setStatus(successStatus, busy: false, in: current)
                     self.updateSourceControls(current)
-                    self.startAudioPreview(
-                        mapping: mapping,
-                        inventory: inventory,
-                        state: current
-                    )
                     if let activationID = current.captureReadyActivationID,
                        let runtimeSession = current.runtimeSession
                     {
@@ -5119,7 +5099,9 @@ public final class ProductionGUIHostWindowController:
         session?.stop()
         state.videoSession = nil
         state.confirmedDescriptor = nil
+        state.audioPlaybackToken = nil
         _ = state.audioPreview.deviceDetached(canonicalUDID: state.canonicalUDID)
+        syncAudioToggle(in: state)
         let reason: LiveWindowPlaceholderReason
         let wantsFrozenFrame: Bool
         switch presentation {
@@ -5169,45 +5151,72 @@ public final class ProductionGUIHostWindowController:
     }
 
     @MainActor
-    private func startAudioPreview(
-        mapping: ProductionVideoSourceMapping,
-        inventory: VideoSourceInventory,
-        state: ProductionGUIHostWindowState
-    ) {
-        guard state.videoSession?.audioAvailable == true else {
-            state.audioPreview.fail(reason: "audioSourceUnavailable")
-            setStatus("Audio unavailable", busy: false, in: state)
+    private func syncAudioToggle(in state: ProductionGUIHostWindowState) {
+        let command = "gui.previewAudioMute.toggle"
+        let enabled = state.audioPreview.isMacOutputEnabled
+        try? state.toolbarModel?.setLocalToggle(commandID: command, selected: enabled)
+        state.toolbarButtons[command]?.state = enabled ? .on : .off
+        state.toolbarItems[command]?.menuFormRepresentation?.state = enabled ? .on : .off
+    }
+
+    @MainActor
+    private func failAudioPreview(in state: ProductionGUIHostWindowState, reason: String) {
+        state.audioPlaybackToken = nil
+        state.audioPreview.fail(reason: reason)
+        syncAudioToggle(in: state)
+        Self.audioPreviewLogger.error("action=preview failure=\(reason, privacy: .public)")
+        setStatus("Audio unavailable", busy: false, in: state)
+    }
+
+    @MainActor
+    private func toggleAudioPreview(in state: ProductionGUIHostWindowState) {
+        if state.audioPreview.isMacOutputEnabled {
+            state.audioPlaybackToken = nil
+            state.videoSession?.stopAudio()
+            try? state.audioPreview.toggleMacOutput()
+            syncAudioToggle(in: state)
             return
         }
-        guard let claim = try? VideoSourceMappingClaim(
-            sourceID: mapping.sourceID,
-            sourceEpoch: mapping.sourceEpoch,
-            canonicalUDID: state.canonicalUDID,
-            mappingProofID: mapping.mappingProofID
-        ),
-        let resolution = try? inventory.resolve(
-            target: state.canonicalUDID,
-            claims: [claim]
-        ) else { return }
-        let authorization: GUIAuthorizationState = switch AVCaptureDevice
-            .authorizationStatus(for: .audio)
-        {
-        case .authorized: .authorized
-        case .denied, .restricted: .denied
-        case .notDetermined: .notDetermined
-        @unknown default: .denied
+        guard let session = state.videoSession, let inventory = state.inventory else {
+            failAudioPreview(in: state, reason: "noBoundSource")
+            return
         }
+        let mapping = session.mapping
         do {
+            let claim = try VideoSourceMappingClaim(
+                sourceID: mapping.sourceID,
+                sourceEpoch: mapping.sourceEpoch,
+                canonicalUDID: state.canonicalUDID,
+                mappingProofID: mapping.mappingProofID
+            )
+            let resolution = try inventory.resolve(target: state.canonicalUDID, claims: [claim])
             try state.audioPreview.start(
                 resolution: resolution,
-                microphoneAuthorization: authorization
+                microphoneAuthorization: AVCaptureDevice.authorizationStatus(for: .audio)
+                    == .authorized ? .authorized : .denied
             )
-            state.videoSession?.setAudioMuted(
-                !state.audioPreview.isMacOutputEnabled
-            )
+            let token = UUID()
+            try session.startAudio(onFailure: { [weak self, weak state] in
+                DispatchQueue.main.async { [weak self, weak state] in
+                    guard let state, state.closeLifecycle.acceptsWork,
+                          state.audioPlaybackToken == token else { return }
+                    self?.failAudioPreview(in: state, reason: "playbackInterrupted")
+                }
+            })
+            state.audioPlaybackToken = token
+            try state.audioPreview.toggleMacOutput()
+            syncAudioToggle(in: state)
+            if state.statusLabel.stringValue == "Audio unavailable" {
+                setStatus(nil, busy: false, in: state)
+            }
         } catch {
-            state.audioPreview.fail(reason: "audioPermissionUnavailable")
-            setStatus("Audio unavailable", busy: false, in: state)
+            session.stopAudio()
+            let reason = switch error {
+            case AudioPreviewError.microphoneUnauthorized: "microphoneUnauthorized"
+            case is AudioPreviewError: "sourceUnavailable"
+            default: "startFailed"
+            }
+            failAudioPreview(in: state, reason: reason)
         }
     }
 
@@ -6095,6 +6104,7 @@ private final class ProductionGUIHostWindowState {
     let window: NSWindow
     let windowID: String
     var audioPreview: AudioPreview
+    var audioPlaybackToken: UUID?
     var automaticMappingAttempt: ProductionVideoSourceMappingAttempt?
     var automaticProbeCapture: ProductionSourceCaptureLease?
     var automaticProbeDescriptor: VideoSourceDescriptor?

@@ -551,7 +551,6 @@ final class ProductionPerformanceVideoLifecycle: @unchecked Sendable {
 }
 
 private protocol ProductionBoundVideoCaptureControlling: AnyObject, Sendable {
-    var audioDeviceUniqueID: String? { get }
     var hasAudioOutput: Bool { get }
     var isRunning: Bool { get }
     func reconfigure(
@@ -645,14 +644,9 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         sequence: UInt64,
         binding: VideoBindingIdentity
     )?
-    private var audioRenderer: AVSampleBufferAudioRenderer?
-    private var audioSynchronizer: AVSampleBufferRenderSynchronizer?
-    private var audioPlayback: AudioPreviewPCMPlayer?
-    private var audioPreviewDeviceUniqueID: String?
-    private var audioPreviewProcess: Process?
-    private var audioPreviewUsesMuxedCapture = false
-    private var audioMuted = true
-    private var audioClockStarted = false
+    private var audioPlayback: (any AudioPreviewPlaying)?
+    private var audioFailure: (@Sendable () -> Void)?
+    private var scheduledAudio = false
     private var captureReconfiguration = ProductionCaptureReconfigurationState()
     private var captureReconfigurationWorkItem: DispatchWorkItem?
     private var didLogPixelBufferFormat = false
@@ -668,7 +662,6 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         mapping: ProductionVideoSourceMapping,
         sourceWidth: UInt64,
         sourceHeight: UInt64,
-        audioAuthorized: Bool,
         captureReadyHandler: CaptureReadyHandler?,
         presentationHandler: PresentationHandler?,
         shapeGateHandler: ShapeGateHandler?,
@@ -692,18 +685,6 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
             shapeGateHandler: shapeGateHandler,
             displayGateHandler: displayGateHandler
         )
-        if audioAuthorized {
-            let renderer = AVSampleBufferAudioRenderer()
-            let synchronizer = AVSampleBufferRenderSynchronizer()
-            synchronizer.addRenderer(renderer)
-            synchronizer.setRate(0, time: .zero)
-            renderer.volume = 0
-            audioRenderer = renderer
-            audioSynchronizer = synchronizer
-        } else {
-            audioRenderer = nil
-            audioSynchronizer = nil
-        }
         displayLayer.videoGravity = .resizeAspect
     }
 
@@ -769,8 +750,6 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
             mapping: mapping,
             sourceWidth: sourceWidth,
             sourceHeight: sourceHeight,
-            audioAuthorized: AVCaptureDevice.authorizationStatus(for: .audio)
-                == .authorized,
             captureReadyHandler: captureReadyHandler,
             presentationHandler: presentationHandler,
             shapeGateHandler: shapeGateHandler,
@@ -789,13 +768,6 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         )
         session.capture = capture
         try capture.start()
-        session.audioPreviewDeviceUniqueID = capture.audioDeviceUniqueID
-        session.audioPreviewUsesMuxedCapture = capture.audioDeviceUniqueID == nil
-            && capture.hasAudioOutput
-        if !capture.hasAudioOutput {
-            session.audioRenderer = nil
-            session.audioSynchronizer = nil
-        }
         return session
     }
 
@@ -810,6 +782,9 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         displayGateHandler: DisplayGateHandler? = nil,
         stallHandler: StallHandler? = nil
     ) throws -> ProductionBoundVideoSession {
+        guard captureLease.key.sourceID == mapping.sourceID,
+              captureLease.key.sourceEpoch == mapping.sourceEpoch
+        else { throw VideoBindingError.sourceUnavailable }
         let claim = try VideoSourceMappingClaim(
             sourceID: mapping.sourceID,
             sourceEpoch: mapping.sourceEpoch,
@@ -837,17 +812,12 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
             mapping: mapping,
             sourceWidth: sourceWidth,
             sourceHeight: sourceHeight,
-            audioAuthorized: AVCaptureDevice.authorizationStatus(for: .audio)
-                == .authorized,
             captureReadyHandler: captureReadyHandler,
             presentationHandler: presentationHandler,
             shapeGateHandler: shapeGateHandler,
             displayGateHandler: displayGateHandler,
             stallHandler: stallHandler
         )
-        session.audioPreviewDeviceUniqueID = captureLease.audioDeviceUniqueID
-        session.audioPreviewUsesMuxedCapture = captureLease.audioDeviceUniqueID == nil
-            && captureLease.hasAudioOutput
         session.capture = captureLease
         try captureLease.update(
             role: .bound,
@@ -858,10 +828,6 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
                 session?.receiveAudio(sample)
             }
         )
-        if !captureLease.hasAudioOutput {
-            session.audioRenderer = nil
-            session.audioSynchronizer = nil
-        }
         return session
     }
 
@@ -889,110 +855,41 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
     }
 
     var audioAvailable: Bool {
-        lock.withLock {
-            audioPreviewDeviceUniqueID != nil || capture?.hasAudioOutput == true
-        }
+        // Lease queries can wait on reconfiguration, which itself takes the session lock.
+        let active = lock.withLock { stopped ? nil : capture }
+        return active?.hasAudioOutput == true
     }
 
-    func setAudioMuted(_ muted: Bool) {
-        if muted {
-            let playback = lock.withLock { () -> AudioPreviewPCMPlayer? in
-                audioMuted = true
-                audioRenderer?.volume = 0
-                audioClockStarted = false
-                audioSynchronizer?.setRate(0, time: .invalid)
-                audioRenderer?.flush()
-                let playback = audioPlayback
+    func startAudio(
+        makePlayer: () throws -> any AudioPreviewPlaying = { try AudioPreviewPCMPlayer() },
+        onFailure: @escaping @Sendable () -> Void
+    ) throws {
+        guard audioAvailable else { throw AudioPreviewError.sourceUnavailable }
+        let player = try makePlayer()
+        let installed = lock.withLock {
+            guard !stopped, audioPlayback == nil else { return false }
+            audioPlayback = player
+            audioFailure = onFailure
+            scheduledAudio = false
+            return true
+        }
+        guard installed else {
+            player.stop()
+            throw AudioPreviewError.sourceUnavailable
+        }
+        Self.audioPreviewLogger.notice("action=start mode=in-process outcome=launched")
+    }
+
+    func stopAudio(failed: Bool = false) {
+        let (player, failure) = lock.withLock {
+            defer {
                 audioPlayback = nil
-                return playback
+                audioFailure = nil
             }
-            playback?.stop()
-            stopAudioPreviewProcess()
-            return
+            return (audioPlayback, audioFailure)
         }
-
-        let deviceID = lock.withLock { () -> String? in
-            audioMuted = false
-            if audioPreviewUsesMuxedCapture {
-                if audioPlayback == nil {
-                    do {
-                        audioPlayback = try AudioPreviewPCMPlayer()
-                        Self.audioPreviewLogger.notice(
-                            "action=start mode=in-process outcome=launched"
-                        )
-                    } catch {
-                        Self.audioPreviewLogger.error(
-                            "action=start mode=in-process outcome=failed"
-                        )
-                    }
-                }
-                audioRenderer?.volume = 0
-                return nil
-            }
-            audioRenderer?.volume = 1
-            return audioPreviewDeviceUniqueID
-        }
-        if let deviceID {
-            startAudioPreviewProcess(deviceID: deviceID)
-        }
-    }
-
-    private func startAudioPreviewProcess(deviceID: String) {
-        Self.audioPreviewLogger.notice(
-            "action=start deviceID=\(deviceID, privacy: .public)"
-        )
-        lock.lock()
-        if let process = audioPreviewProcess, process.isRunning {
-            lock.unlock()
-            return
-        }
-        audioPreviewProcess = nil
-        lock.unlock()
-
-        guard let executablePath = ProcessInfo.processInfo.arguments.first else {
-            return
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = [
-            AudioPreviewHelperProcessEntrypoint.roleArgument,
-            deviceID,
-        ]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
-            Self.audioPreviewLogger.error("action=start outcome=launchFailed")
-            return
-        }
-        Self.audioPreviewLogger.notice("action=start outcome=launched")
-        lock.withLock {
-            if stopped || audioMuted {
-                process.terminate()
-            } else {
-                audioPreviewProcess = process
-            }
-        }
-    }
-
-    private func stopAudioPreviewProcess() {
-        let process = lock.withLock { () -> Process? in
-            let process = audioPreviewProcess
-            audioPreviewProcess = nil
-            return process
-        }
-        guard let process, process.isRunning else { return }
-        Self.audioPreviewLogger.notice("action=stop outcome=terminating")
-        process.terminate()
-        process.waitUntilExit()
-    }
-
-    private func setAudioPreviewDeviceUniqueID(_ value: String?) {
-        lock.withLock {
-            audioPreviewDeviceUniqueID = value
-        }
+        player?.stop()
+        if failed { failure?() }
     }
 
     func beginVisualChangeProbe(
@@ -1129,6 +1026,7 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
                 )
                 return
             }
+            if !capture.hasAudioOutput { stopAudio(failed: true) }
             Self.videoLatencyLogger.notice(
                 "stage=captureReconfiguration outcome=succeeded connectionEpoch=\(geometry.connectionEpoch, privacy: .public) geometryRevision=\(geometry.geometryRevision, privacy: .public)"
             )
@@ -1198,20 +1096,16 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
         livenessWorkItem = nil
         let active = capture
         capture = nil
-        let renderer = audioRenderer
-        audioRenderer = nil
-        audioSynchronizer = nil
         let playback = audioPlayback
         audioPlayback = nil
+        audioFailure = nil
         latestAcceptedFingerprint = nil
         latestFrame = nil
         visualChangeProbe.clear()
         lock.unlock()
-        stopAudioPreviewProcess()
         playback?.stop()
         liveSnapshotFrameProvider.retire()
         collector.stop()
-        renderer?.flush()
         active?.stop()
     }
 
@@ -1279,21 +1173,24 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
     }
 
     private func receiveAudio(_ sampleBuffer: CMSampleBuffer) {
-        lock.withLock {
-            guard !stopped, !audioMuted else { return }
-            if audioPreviewUsesMuxedCapture {
-                audioPlayback?.enqueue(sampleBuffer: sampleBuffer)
-                return
+        lock.lock()
+        guard !stopped, let player = audioPlayback else {
+            lock.unlock()
+            return
+        }
+        do {
+            if try player.enqueue(sampleBuffer: sampleBuffer), !scheduledAudio {
+                scheduledAudio = true
+                Self.audioPreviewLogger.notice("stage=playback outcome=firstBufferScheduled")
             }
-            if !audioClockStarted {
-                let presentationTime = CMSampleBufferGetPresentationTimeStamp(
-                    sampleBuffer
-                )
-                guard presentationTime.isValid else { return }
-                audioSynchronizer?.setRate(1, time: presentationTime)
-                audioClockStarted = true
-            }
-            audioRenderer?.enqueue(sampleBuffer)
+            lock.unlock()
+        } catch {
+            let failure = audioFailure
+            audioPlayback = nil
+            audioFailure = nil
+            lock.unlock()
+            player.stop()
+            failure?()
         }
     }
 
@@ -1361,7 +1258,8 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
     }
 
     private func evaluateLiveness() {
-        let running = lock.withLock { !stopped && capture?.isRunning == true }
+        let active = lock.withLock { stopped ? nil : capture }
+        let running = active?.isRunning == true
         let binding = collector.bindingIdentity
         let evaluation = lock.withLock { () -> (
             outcome: ProductionVideoCaptureLivenessOutcome,
@@ -1370,7 +1268,7 @@ final class ProductionBoundVideoSession: @unchecked Sendable {
             livenessWorkItem = nil
             let outcome = liveness.evaluate(
                 atNanoseconds: SystemMonotonicClock().now().nanoseconds,
-                captureIsRunning: running
+                captureIsRunning: running && !stopped
             )
             return (
                 outcome,

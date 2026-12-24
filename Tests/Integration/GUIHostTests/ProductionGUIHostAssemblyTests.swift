@@ -14,6 +14,12 @@ import XCTest
 final class ProductionGUIHostAssemblyTests: XCTestCase {
     @MainActor private static var retainedHeadlessWindows = [NSWindow]()
 
+    func testGUIHostDoesNotOpenIndependentAudioInputs() {
+        for unrelated in ["CADefaultDeviceAggregate-123-0", "External USB Mic", "iPhone"] {
+            XCTAssertFalse(GUIHostProcessEntrypoint.handles(["--audio-preview-helper", unrelated]))
+        }
+    }
+
     func testWindowCloseLifecycleWaitsForOwnedCleanup() {
         var lifecycle = ProductionGUIHostWindowCloseLifecycle()
         XCTAssertTrue(lifecycle.acceptsWork)
@@ -3211,7 +3217,12 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
             )?.menuFormRepresentation?.isEnabled ?? true
         )
         XCTAssertTrue(try button("screenshot.gui").isEnabled)
-        XCTAssertTrue(try button("gui.previewAudioMute.toggle").isEnabled)
+        let audio = try button("gui.previewAudioMute.toggle")
+        XCTAssertTrue(audio.isEnabled)
+        // No bound capture: an attempted preview cannot leave a checked button.
+        audio.performClick(nil)
+        XCTAssertEqual(audio.state, .off)
+        XCTAssertEqual(try button("gui.previewAudioMute.toggle").state, .off)
         XCTAssertTrue(try button("app.install").isEnabled)
 
         XCTAssertFalse(controller.windowShouldClose(window))

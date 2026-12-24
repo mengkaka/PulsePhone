@@ -112,6 +112,7 @@ final class MediaPermissionTests: XCTestCase {
             sourceID: fixture.sourceChange.sourceID,
             sourceEpoch: fixture.sourceChange.sourceEpoch
         )))
+        XCTAssertFalse(first.isMacOutputEnabled)
         XCTAssertEqual(first.isPlaying, expected.firstWindowPlayingAfterSourceChange)
         XCTAssertEqual(second.isPlaying, expected.secondWindowPlayingAfterSourceChange)
         XCTAssertEqual(expected.videoAffected, false)
@@ -140,7 +141,18 @@ final class MediaPermissionTests: XCTestCase {
             ),
             microphoneAuthorization: .authorized
         )
+        try first.toggleMacOutput()
+        try second.toggleMacOutput()
         XCTAssertTrue(first.deviceDetached(canonicalUDID: targetA))
+        XCTAssertFalse(first.isMacOutputEnabled)
+        XCTAssertTrue(second.isMacOutputEnabled)
+        second.fail(reason: "playbackInterrupted")
+        XCTAssertFalse(second.isMacOutputEnabled)
+        XCTAssertFalse(second.isPlaying)
+        try second.start(
+            resolution: try resolution(target: targetB, sourceID: "source-b", sourceEpoch: 1),
+            microphoneAuthorization: .authorized
+        )
         XCTAssertFalse(second.deviceDetached(canonicalUDID: targetA))
         XCTAssertFalse(first.isPlaying)
         XCTAssertTrue(second.isPlaying)

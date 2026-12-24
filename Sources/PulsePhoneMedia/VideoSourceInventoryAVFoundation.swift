@@ -260,10 +260,6 @@ public final class ProductionAVFoundationVideoSourceCatalog: @unchecked Sendable
     public typealias InventoryHandler = @Sendable (VideoSourceInventory) -> Void
 
     private static let sourceIdentityDomain = "pulsephone.av-source.v1"
-    private static let audioDeviceLogger = Logger(
-        subsystem: "com.pulsephone.PulsePhone",
-        category: "audio-device"
-    )
     private let lock = NSLock()
     private var cmioListener: CMIOObjectPropertyListenerBlock?
     private var devicesBySourceID = [String: AVCaptureDevice]()
@@ -302,13 +298,8 @@ public final class ProductionAVFoundationVideoSourceCatalog: @unchecked Sendable
         guard let device = devicesBySourceID[sourceID] else {
             throw AVFoundationVideoSourceError.sourceUnavailable
         }
-        let audioDevice = Self.audioDevice(for: device)
-        Self.audioDeviceLogger.notice(
-            "video=\(device.localizedName, privacy: .public) videoID=\(device.uniqueID, privacy: .public) audio=\(audioDevice?.localizedName ?? "none", privacy: .public) audioID=\(audioDevice?.uniqueID ?? "none", privacy: .public)"
-        )
         return ProductionAVFoundationVideoCapture(
             device: device,
-            audioDevice: audioDevice,
             sourceID: sourceID,
             sourceEpoch: sourceEpoch,
             frameHandler: frameHandler,
@@ -537,62 +528,6 @@ public final class ProductionAVFoundationVideoSourceCatalog: @unchecked Sendable
         )
     }
 
-    private static func audioDevice(
-        for videoDevice: AVCaptureDevice
-    ) -> AVCaptureDevice? {
-        let discovered = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.microphone],
-            mediaType: .audio,
-            position: .unspecified
-        ).devices
-        let legacy = AVCaptureDevice.devices(for: .audio)
-        var devices = [AVCaptureDevice]()
-        var seen = Set<String>()
-        for device in discovered + legacy {
-            guard seen.insert(device.uniqueID).inserted else { continue }
-            devices.append(device)
-        }
-
-        let videoFamily = deviceFamilyKey(videoDevice)
-        if let match = devices.first(where: { device in
-            deviceFamilyKey(device) == videoFamily
-        }) {
-            return match
-        }
-        if let match = devices.first(where: { device in
-            normalizedDeviceName(device.localizedName)
-                == normalizedDeviceName(videoDevice.localizedName)
-        }) {
-            return match
-        }
-        let externalMicrophones = devices.filter { device in
-            !device.uniqueID.hasPrefix("BuiltIn")
-        }
-        return externalMicrophones.count == 1 ? externalMicrophones[0] : nil
-    }
-
-    private static func deviceFamilyKey(_ device: AVCaptureDevice) -> String {
-        let identifier = device.uniqueID
-        guard identifier.count > 2 else { return identifier }
-        return String(identifier.dropLast(2))
-    }
-
-    private static func normalizedDeviceName(_ name: String) -> String {
-        var value = name.folding(
-            options: [.caseInsensitive, .diacriticInsensitive],
-            locale: .current
-        )
-        for token in [
-            "camera", "microphone", "相机", "麦克风", "摄像头"
-        ] {
-            value = value.replacingOccurrences(of: token, with: "")
-        }
-        return value
-            .replacingOccurrences(of: "的", with: "")
-            .replacingOccurrences(of: " ", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private static func discoverDeviceSnapshot() -> [AVCaptureDevice] {
         let discovered = AVCaptureDevice.DiscoverySession(
             deviceTypes: [
@@ -721,13 +656,12 @@ public final class ProductionAVFoundationVideoCapture:
 
     private let audioHandler: ProductionAVFoundationVideoSourceCatalog.AudioHandler?
     private let audioOutput = AVCaptureAudioDataOutput()
-    private var audioOutputConfigured = false
+    private var screenInput: AVCaptureDeviceInput?
     private let audioQueue = DispatchQueue(
         label: "dev.pulsephone.audio.frames",
         qos: .userInteractive
     )
     private let audioQueueKey = DispatchSpecificKey<UInt8>()
-    private let audioDevice: AVCaptureDevice?
     private let deviceUniqueID: String
     private let frameHandler: ProductionAVFoundationVideoSourceCatalog.FrameHandler
     private let frameQueue = DispatchQueue(
@@ -748,14 +682,12 @@ public final class ProductionAVFoundationVideoCapture:
 
     fileprivate init(
         device: AVCaptureDevice,
-        audioDevice: AVCaptureDevice?,
         sourceID: String,
         sourceEpoch: UInt64,
         frameHandler: @escaping ProductionAVFoundationVideoSourceCatalog.FrameHandler,
         audioHandler: ProductionAVFoundationVideoSourceCatalog.AudioHandler?
     ) {
         self.deviceUniqueID = device.uniqueID
-        self.audioDevice = audioDevice
         self.sourceID = sourceID
         self.sourceEpoch = sourceEpoch
         self.frameHandler = frameHandler
@@ -767,14 +699,21 @@ public final class ProductionAVFoundationVideoCapture:
 
     public var hasAudioOutput: Bool {
         sessionQueue.sync {
-            audioHandler != nil
-                && (audioDevice != nil || audioOutputConfigured)
+            session.isRunning && hasBoundAudioConnection()
                 && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         }
     }
 
-    public var audioDeviceUniqueID: String? {
-        audioDevice?.uniqueID
+    private func hasBoundAudioConnection() -> Bool {
+        guard let screenInput else { return false }
+        let inputs = audioOutput.connections.flatMap(\.inputPorts).map { $0.input }
+        return Self.ownsAudioPorts(screen: screenInput, inputs: inputs)
+    }
+
+    // Only a connection from the exact input that supplies this screen is eligible.
+    // A similar name or UID (or a single microphone on the Mac) proves nothing.
+    static func ownsAudioPorts(screen: AnyObject, inputs: [AnyObject]) -> Bool {
+        !inputs.isEmpty && inputs.allSatisfy { $0 === screen }
     }
 
     public var isRunning: Bool {
@@ -787,10 +726,7 @@ public final class ProductionAVFoundationVideoCapture:
         }
         try sessionQueue.sync {
             try configureSessionLocked()
-            session.startRunning()
-            guard session.isRunning else {
-                throw AVFoundationVideoSourceError.captureConfigurationFailed
-            }
+            try startSessionLocked()
         }
     }
 
@@ -808,10 +744,7 @@ public final class ProductionAVFoundationVideoCapture:
             audioQueue.sync {}
             try configureSessionLocked()
             guard shouldRestart() else { return false }
-            session.startRunning()
-            guard session.isRunning else {
-                throw AVFoundationVideoSourceError.captureConfigurationFailed
-            }
+            try startSessionLocked()
             return true
         }
     }
@@ -821,7 +754,7 @@ public final class ProductionAVFoundationVideoCapture:
             if session.isRunning { session.stopRunning() }
             videoOutput.setSampleBufferDelegate(nil, queue: nil)
             audioOutput.setSampleBufferDelegate(nil, queue: nil)
-            audioOutputConfigured = false
+            screenInput = nil
         }
         if DispatchQueue.getSpecific(key: frameQueueKey) == nil {
             frameQueue.sync {}
@@ -829,6 +762,18 @@ public final class ProductionAVFoundationVideoCapture:
         if DispatchQueue.getSpecific(key: audioQueueKey) == nil {
             audioQueue.sync {}
         }
+    }
+
+    private func startSessionLocked() throws {
+        session.startRunning()
+        guard session.isRunning else {
+            throw AVFoundationVideoSourceError.captureConfigurationFailed
+        }
+        // Check automatic AVFoundation connections after configuration has committed.
+        let configured = hasBoundAudioConnection()
+        Self.audioLogger.notice(
+            "stage=capture-config audioMode=muxed-session audioOutputConfigured=\(configured, privacy: .public)"
+        )
     }
 
     private func configureSessionLocked() throws {
@@ -839,7 +784,7 @@ public final class ProductionAVFoundationVideoCapture:
         defer { session.commitConfiguration() }
         for input in session.inputs { session.removeInput(input) }
         for output in session.outputs { session.removeOutput(output) }
-        audioOutputConfigured = false
+        screenInput = nil
         session.sessionPreset = .high
 
         let input: AVCaptureDeviceInput
@@ -867,22 +812,14 @@ public final class ProductionAVFoundationVideoCapture:
         videoOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
         ]
-        if audioDevice == nil,
-           audioHandler != nil,
+        if audioHandler != nil,
            AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
            session.canAddOutput(audioOutput)
         {
             audioOutput.setSampleBufferDelegate(self, queue: audioQueue)
             session.addOutput(audioOutput)
-            audioOutputConfigured = true
+            screenInput = input
         }
-        let audioMode = audioDevice == nil
-            ? "muxed-session"
-            : "external-device"
-        let audioOutputIsConfigured = audioOutputConfigured
-        Self.audioLogger.notice(
-            "stage=capture-config audioMode=\(audioMode, privacy: .public) audioOutputConfigured=\(audioOutputIsConfigured, privacy: .public)"
-        )
     }
 
     public func captureOutput(
@@ -891,6 +828,7 @@ public final class ProductionAVFoundationVideoCapture:
         from connection: AVCaptureConnection
     ) {
         if output === audioOutput {
+            // This session has one input. Its delegate queue is drained before rebinding.
             guard CMSampleBufferIsValid(sampleBuffer) else { return }
             audioSampleCount += 1
             if audioSampleCount == 1 {
