@@ -73,6 +73,7 @@
 | `OBS-047` | Live 窗口在旋转或换屏后跳回屏幕中央 | Low | `resolved` | 2026-12-23，保留左上角与边界裁限回归通过；用户确认折叠不再跳回居中 |
 | `OBS-048` | Duo 展开时旋转命令未改变活动屏方向 | Medium | `resolved` | 2026-12-23，平放与直立均与 Xcode 可见效果一致，未误报旋转，无需改动产品 |
 | `OBS-049` | SDK 取消等待掩盖已提交请求的未知结果 | Medium | `investigating` | TRD 10 §3；受理后断连与取消竞态已复现 |
+| `OBS-050` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `investigating` | TRD 10 §1，临时包副本已复现，待批次验证 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1714,3 +1715,8 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 - 2026-12-24，`investigating`，Medium，TRD 10 §3。`8bfa35a` 上 `testSDKCancellationAfterAdmissionPreservesUnknownOrTerminalWithoutReplay` 的两项断言失败：fixture 受理后取消 Task，EOF 和 ECONNRESET 都被 `waiting` 依据 Task 标志改写为 `cancelled`。不代表手机已取消。
 - 下一步：按提交边界保留终态和未知结果，回归发送前取消、受理后丢响应、无重放、元素 annotation 与 owned cancellation，并保持 CLI 中断投影。
+
+## OBS-050：SDK 的安装身份复核
+
+- 2026-12-24，`investigating`，Medium，TRD 10 §1。`SDKInstallationTests` 在 `eaa7f85` 的临时副本上复现 Foundation 与 POSIX 对 `/private/var` 别名处理不一致，合法副本无法绑定。统一 POSIX 路径后，替换已绑定副本的 command catalog，旧绑定未返回身份错误而进入连接阶段；新绑定已拒绝。
+- 下一步：批次验证路径、registry 与 helper 身份复核、异安装 peer 拒绝及旧兼容性零派发；不涉及正式签名或分发信任。

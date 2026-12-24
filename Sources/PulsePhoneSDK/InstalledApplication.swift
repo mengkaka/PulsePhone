@@ -19,7 +19,7 @@ struct InstalledApplication: Sendable {
         init(_ url: URL) throws {
             path = url.path
             var info = stat()
-            guard lstat(path, &info) == 0, url.resolvingSymlinksInPath().path == path,
+            guard lstat(path, &info) == 0, (try? POSIXHostPathSystem().realPath(path)) == path,
                   info.st_mode & S_IFMT == S_IFREG else { throw PulsePhoneError.invalidAppPath }
             device = info.st_dev
             inode = info.st_ino
@@ -36,12 +36,16 @@ struct InstalledApplication: Sendable {
         let direct = helpers.directExecutableURL
         let core = helpers.coreDeviceExecutableURL
         guard PulsePhone.isExecutableRegularFile(direct) else { throw PulsePhoneError.missingDirectHelper }
-        guard app.resourcesURL.resolvingSymlinksInPath().path == app.resourcesURL.path,
+        guard (try? POSIXHostPathSystem().realPath(app.resourcesURL.path)) == app.resourcesURL.path,
               helpers.helpersURL.path == contents.appendingPathComponent("Helpers").path,
               PulsePhone.isExecutableRegularFile(core) else { throw PulsePhoneError.invalidAppPath }
         files = try [contents.appendingPathComponent("Info.plist"), contents.appendingPathComponent("MacOS/PulsePhone"),
                      contents.appendingPathComponent("Helpers/PulsePhoneRuntime"), direct, core,
-                     contents.appendingPathComponent("_CodeSignature/CodeResources")].map(FileIdentity.init)
+                     contents.appendingPathComponent("_CodeSignature/CodeResources"),
+                     app.resourcesURL.appendingPathComponent(CommandCatalog.registryRelativePath),
+                     app.resourcesURL.appendingPathComponent(ExecutionProfileCatalog.preparationRegistryRelativePath),
+                     app.resourcesURL.appendingPathComponent(ExecutionProfileCatalog.standardErrorRegistryRelativePath)]
+            .map(FileIdentity.init)
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app.bundleURL as CFURL, [], &code) == errSecSuccess,
               let code, SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckNestedCode | kSecCSStrictValidate), nil) == errSecSuccess

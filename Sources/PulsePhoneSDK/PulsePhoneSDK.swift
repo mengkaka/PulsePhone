@@ -231,6 +231,7 @@ public struct PulsePhoneProgress: Equatable, Sendable {
 public struct PulsePhone: Sendable {
     private let appPath: CanonicalAppPath
     private let identityValue: PulsePhoneAppIdentity
+    private let installation: InstalledApplication
     let client: RuntimeClient
     package let queries: PulsePhoneDiscovery
 
@@ -246,6 +247,7 @@ public struct PulsePhone: Sendable {
         self.appPath = binding.appPath
         self.identityValue = binding.identity
         let installation = try InstalledApplication(binding.appPath)
+        self.installation = installation
         self.client = try RuntimeClient.forInstalledApp(
             at: binding.appPath,
             role: role,
@@ -321,20 +323,22 @@ public struct PulsePhone: Sendable {
         guard path.hasPrefix("/"), !path.contains("\0") else {
             throw PulsePhoneSDKError.invalidAppPath
         }
-        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        // Match Runtime bootstrap and proc_pidpath. Foundation standardization
+        // can turn /private/var back into /var, even after resolving symlinks.
+        let system = POSIXHostPathSystem()
+        guard let resolved = try? system.realPath(path) else {
             throw PulsePhoneSDKError.appNotFound(path)
         }
-        let bundleURL = url
+        let bundleURL = URL(fileURLWithPath: resolved, isDirectory: true)
         guard bundleURL.pathExtension == "app", bundleURL.lastPathComponent == "PulsePhone.app" else {
             throw PulsePhoneSDKError.invalidAppPath
         }
         let executable = bundleURL.appendingPathComponent("Contents/MacOS/PulsePhone")
         let runtime = bundleURL.appendingPathComponent("Contents/Helpers/PulsePhoneRuntime")
-        guard executable.resolvingSymlinksInPath().path == executable.path, isExecutableRegularFile(executable) else { throw PulsePhoneSDKError.invalidAppPath }
-        guard runtime.resolvingSymlinksInPath().path == runtime.path, isExecutableRegularFile(runtime) else { throw PulsePhoneSDKError.missingRuntime }
+        guard (try? system.realPath(executable.path)) == executable.path, isExecutableRegularFile(executable) else { throw PulsePhoneSDKError.invalidAppPath }
+        guard (try? system.realPath(runtime.path)) == runtime.path, isExecutableRegularFile(runtime) else { throw PulsePhoneSDKError.missingRuntime }
         let plist = bundleURL.appendingPathComponent("Contents/Info.plist")
-        guard plist.resolvingSymlinksInPath().path == plist.path,
+        guard (try? system.realPath(plist.path)) == plist.path,
               let data = try? Data(contentsOf: plist),
               let fields = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let identifier = fields["CFBundleIdentifier"] as? String,
@@ -730,7 +734,9 @@ extension PulsePhone {
     }
 
     package static func ensureTelemetryRuntime(target: CanonicalUDID) throws -> RuntimeBootstrapResult {
-        try RuntimeBootstrapCoordinator().ensureRunning(for: target, from: bundledGUI().appPath)
+        let phone = try bundledGUI()
+        try phone.installation.validate()
+        return try RuntimeBootstrapCoordinator().ensureRunning(for: target, from: phone.appPath)
     }
 }
 
