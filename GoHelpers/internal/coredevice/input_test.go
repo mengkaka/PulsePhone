@@ -820,7 +820,7 @@ func TestPointerStreamLatchesEdgeAndUsesIndigoDigitizer(t *testing.T) {
 		streams: map[string]*backendStream{
 			sessionID: {route: "coredevice.pointerStream", interactionID: interactionID, pointer: &CoreDeviceService{}, pointerEdge: "none"},
 		},
-		sendIndigoDigitizer: func(_ *CoreDeviceService, x, y uint16, eventType, edge uint64) error {
+		sendIndigoDigitizer: func(_ *CoreDeviceService, x, y uint16, eventType, edge uint64, _ digitizerTarget) error {
 			events = append(events, digitizerEvent{x: x, y: y, eventType: eventType, edge: edge})
 			return nil
 		},
@@ -865,7 +865,7 @@ func TestPointerStreamRejectsInvalidBeginEdge(t *testing.T) {
 		streams: map[string]*backendStream{
 			sessionID: {route: "coredevice.pointerStream", interactionID: interactionID, pointer: &CoreDeviceService{}, pointerEdge: "none"},
 		},
-		sendIndigoDigitizer: func(_ *CoreDeviceService, _ uint16, _ uint16, _ uint64, _ uint64) error {
+		sendIndigoDigitizer: func(_ *CoreDeviceService, _ uint16, _ uint16, _ uint64, _ uint64, _ digitizerTarget) error {
 			calls++
 			return nil
 		},
@@ -933,7 +933,7 @@ func TestCloseStreamRemovesSessionAfterReleaseFailure(t *testing.T) {
 				route:             "coredevice.pointerStream",
 			},
 		},
-		sendIndigoDigitizer: func(_ *CoreDeviceService, _ uint16, _ uint16, _ uint64, _ uint64) error {
+		sendIndigoDigitizer: func(_ *CoreDeviceService, _ uint16, _ uint16, _ uint64, _ uint64, _ digitizerTarget) error {
 			return errors.New("release failed")
 		},
 	}
@@ -952,7 +952,7 @@ func TestCloseStreamRemovesSessionAfterReleaseFailure(t *testing.T) {
 }
 
 func TestIndigoDigitizerRequestMatchesPythonProjection(t *testing.T) {
-	request := indigoDigitizerRequest(32768, 65535, 1, 3)
+	request := indigoDigitizerRequest(32768, 65535, 1, 3, mainScreen)
 	if request["featureIdentifier"] != "com.apple.coredevice.feature.remote.hid.digitizer" || request["messageType"] != "IndigoDigitizerEvent" {
 		t.Fatalf("request envelope = %#v", request)
 	}
