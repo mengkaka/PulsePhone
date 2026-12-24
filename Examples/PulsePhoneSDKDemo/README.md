@@ -1,10 +1,15 @@
 # PulsePhoneSDKDemo
 
-独立 Swift package，仅依赖根包公开的 `PulsePhoneSDK` product。运行前显式提供受支持的 `PulsePhone.app` 路径；第二个参数才是明确的 canonical UDID。示例默认只做非破坏性 `device.info`、`status`、`home`、`tap`、截图和元素快照演示，不自动选择设备；请在已授权的测试设备上运行。
+独立 Swift Package，仅依赖根包的 `PulsePhoneSDK` product。显式传入受支持的 `PulsePhone.app` 绝对路径，默认只列出设备数量；再给 canonical UDID 时读取该设备的系统信息，不打印设备名称或标识。不会自动选择目标。
 
 ```sh
 swift run --package-path Examples/PulsePhoneSDKDemo PulsePhoneSDKDemo \
-  /Applications/PulsePhone.app <canonical-udid>
+  /Applications/PulsePhone.app "$UDID"
 ```
 
-需要准备能力时，由调用方明确请求 `device.prepare()`；SDK 不把取消等待改写成设备操作已取消，也不自动重放未知结果。生产 GUI 的持续输入仍使用 `PulsePhoneSession` 的 attached geometry/ownership API，外部调用方不得使用底层 Runtime、Wire 或 Helper。
+仅在已授权测试机上追加以下**一个**选项；两者都会发送一次 Home：
+
+- `--home`：调用 `device.home()`。
+- `--cold-live-home`：仅用于独占的冷启动验证。先确认没有 GUI owner、目标 Runtime 或其他并发宿主。示例用 `runtimeStatus()` 检查，已有 Runtime 时拒绝执行。随后 `openSession()` → `attach()` → `perform(.home)` → `close()`；正常关闭后另行请求 `stopRuntimeIfIdle()` 并复查 Runtime 不存在。会话关闭本身不等于停止 Runtime。
+
+示例不做自动准备或重试；若中断或报错，先核对 `runtimeMayContinue`、目标状态和资源清理情况，不要重放未知结果。更多 API 见 [SDK 说明](../../docs/sdk/README.md)。

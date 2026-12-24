@@ -5,13 +5,13 @@ let package = Package(
     name: "PulsePhoneSDKDemo",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(path: "../.."),
+        .package(name: "PulsePhone", path: "../.."),
     ],
     targets: [
         .executableTarget(
             name: "PulsePhoneSDKDemo",
             dependencies: [
-                .product(name: "PulsePhoneSDK", package: "PulsePhone-sdk"),
+                .product(name: "PulsePhoneSDK", package: "PulsePhone"),
             ]
         ),
     ]
