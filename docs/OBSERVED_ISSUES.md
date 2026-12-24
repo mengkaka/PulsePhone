@@ -83,7 +83,7 @@
 | `OBS-057` | 已停止 Runtime 的 SDK 结果误报本次提交 | Low | `resolved` | `44eb8db`；重复停止返回 alreadyStopped / notCommitted |
 | `OBS-058` | SDK 取消等待掩盖已提交请求的未知结果 | Medium | `resolved` | `eaa7f85`；已提交后丢失终态不再降为等待取消 |
 | `OBS-059` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `resolved` | `7722389`；真实副本、替换与跨安装 peer 验证通过 |
-| `OBS-060` | Live Preview Audio 将无关聚合输入当成手机音源，失败后仍显示选中 | Medium | `investigating` | 0.2.6 (1) 开发包双机先后预览时 Duo 无声；需验证同源采集与失败反馈 |
+| `OBS-060` | Live Preview Audio 将无关聚合输入当成手机音源，失败后仍显示选中 | Medium | `resolved` | `98904ef` 限定同源采集；0.2.6 (1) 隔离包普通 iPhone 与 Duo 双机听音验收通过 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1783,10 +1783,6 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-060：Live Preview Audio 误选聚合输入
 
-- 2026-12-24，`investigating`，Medium。PRD §9.11、TRD 06 §27.2。`4319756` 开发包 0.2.6 (1)，macOS 上普通 iPhone 27.3.1 与 Duo 27.3。owner 确认普通机 Live 通过，Duo 折叠、展开、窗口调整、点击和底部上滑通过，Preview Audio 无声。不是 SDK 音视频 API 变更。
-- 证据：同一 GUIHost 日志 16:47 普通机 muxed 收到 1024 samples，16:48:28 开预览时 Core Audio 激活进程关联的聚合设备。16:49:37 起三个不同视频源均选中该设备，跳过同会话音频输出；16:56:06 Duo 开启预览，Helper 启动后约 229 ms 退出，无退出状态记录。原进程仍在时单独进程查询该 UID 返回 nil，与 Helper 入口解析失败一致，不能反推其精确退出码。此前多个仅 Duo 的会话有 muxed 样本（本地 `.pulsephone-local/obs060/history.log`，不证明听感）。
-- `4c974dd` 已有按 ID 前缀、名称或唯一非内置麦克风推断归属的逻辑。聚合输入命中末项，既不证明同源，又让外部进程启动代替了可用性判断。存在误播无关输入风险，未观察到实际串音。没有证据认定仅限 Duo 或由 SDK 新引入。
-- 关闭条件：仅绑定会话音频可播放；无音源、权限或播放失败时 Off 且非模态提示，旧回调不得影响新窗口；自动化覆盖隔离、失败与释放，候选包双机反序听音、各窗口独立开关且无串音。下一步：补回归并修复同源选择与状态反馈。
-- 合同 `662ee00`。旧实现上新测试复现未绑定音源时点击、重建工具栏仍为选中，以及独立 Helper 可接收任意输入 ID（`red.log`）。改为直接复用屏幕采集会话，校验输入对象、lease 的 sourceID/epoch 和 bound 角色，移除外部音源猜测和 Helper 入口；播放失败仅复位对应窗口并隔离旧回调。下一步：定向回归、隔离组包及双机听音。
-- `make quick SWIFT_FILTER=PulsePhoneGUIHostTests`：234 项通过，0 失败（`gui-final.log`），含真实离线工具栏、非同源/缺失端口、双源与旧 epoch、播放器失败/重试/关闭。`make verify-structure` 及 SDK 边界通过。未替代双机听音。
-- 实现及测试 `98904ef`，加跑 `PulsePhoneMediaTests` 28 项通过（`media.log`；与 GUIHost 合计 262 个不同测试）。`Scripts/test-package --copy matrix` 独立构建 clean `98904ef` 0.2.6 (1)，内容哈希 `5284a6f0edf75f295bdf5708a6143d2fd49b4dea8a4d82d42592cabbd9bb976a`（`.pulsephone-local/obs060/app`、`assemble.log`）。严格验签、version 通过，旧音频 Helper 参数加虚拟输入在包入口返回 invalidArgument / 2。旧 `build/dev` 在用未替换，未执行发布或重跑完整集成 Gate。仍为 `investigating`；唯一下一步：owner 退出旧 Live，使用该隔离包在普通机先开预览再开 Duo 和反序两种场景验证可听、独立静音与无串音。
+- 2026-12-24，`resolved`，Medium。`4319756` 开发包在普通 iPhone 开启预览后，Duo 误选进程聚合输入而无声。合同 `662ee00`（PRD §9.11、TRD 06 §27.2），修复 `98904ef`：移除独立 Helper 与麦克风猜测，只播放当前窗口绑定的屏幕采集会话音频；失败复位 Off 并提示，隔离旧会话回调。
+- GUIHost 234 项、Media 28 项通过，覆盖同源隔离、失败、重试和释放；结构与 SDK 边界通过。隔离测试包 clean `98904ef`，0.2.6 (1)，appBundleContentHash `5284a6f0edf75f295bdf5708a6143d2fd49b4dea8a4d82d42592cabbd9bb976a`，本地证据 `.pulsephone-local/obs060/`。旧 Helper 入口已拒绝。
+- 普通 iPhone 27.3.1 与 Duo 27.3：owner 确认双机验收清单（两种开启顺序、独立开关与无串音）通过。GUIHost 日志在 17:34 和 17:44 均记录同会话音频配置与收样，预览启动后提交首个播放缓冲；听感以人工反馈为准。本次为开发包验收，不替代合并后的完整集成检查或正式发布验收。
