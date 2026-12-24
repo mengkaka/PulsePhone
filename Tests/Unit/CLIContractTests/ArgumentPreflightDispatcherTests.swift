@@ -89,6 +89,13 @@ final class ArgumentPreflightDispatcherTests: XCTestCase {
         var pair = [Int32](repeating: -1, count: 2)
         XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
         defer { for descriptor in pair { _ = Darwin.close(descriptor) } }
+        let handshake = RuntimeRequestWait()
+        try handshake.bindHandshake(pair[0])
+        XCTAssertFalse(handshake.submissionStarted)
+        handshake.disarm()
+        handshake.interrupt()
+        XCTAssertThrowsError(try handshake.arm(pair[0]))
+        XCTAssertFalse(handshake.submissionStarted)
         let old = RuntimeRequestWait()
         try old.arm(pair[0])
         old.disarm()

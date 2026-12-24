@@ -23,6 +23,7 @@
 - `elementSnapshot` 返回结构化 canonical JSON、capture digest、像素尺寸和 snapshot generation；请求 `format: .png` 时另外返回受 Runtime 校验的 annotation PNG。SDK 不暴露 Wire、FD 或 Runtime response 类型。
 - 截图的 `connectionEpoch` 是可选元数据：当前 screenshot artifact 只在 Runtime response 的 acknowledgement 或 artifact 中提供可证明值时填充；无法证明时保持 `nil`，不得从本地时间或请求 ID 推断。
 - 取消只表示调用方停止等待；发送前中断可返回 `cancelled`，发出请求后若因取消等待或断连丢失终态，提交类调用返回 `outcomeUnknown`；等待超时保留 `timedOut`。已取得的有效终态按原结果投影，不被 Task 取消覆盖。`cancelled`（含 Runtime 返回的 interrupted）、`timedOut` 和 `outcomeUnknown` 均保守标记 `runtimeMayContinue=true`，不是执行或取消证明，不得自动重放。元素快照中断触发 owned cancellation；已收到的 annotation 不是成功终态。
+- 正常连接与 hello 等待可单独中断，不计为业务提交。hello 使用最多 5 秒的握手预算（更短的请求上限优先），确认身份和兼容性后恢复业务等待策略；显式 prepare 等待业务终态不受 hello 上限截断。业务写入开始后若回复帧或 JSON 损坏、无法确认终态，按 `outcomeUnknown` 处理。
 - deadline、transport failure、确定失败、目标断连、兼容性失败和 cleanup failure 必须可判别；错误包含稳定 code 和必要安全消息。
 
 ## 4. 元素、进度与 Live 投影

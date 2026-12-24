@@ -8030,6 +8030,112 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         XCTAssertNil(launch["value"]?.objectValue?["resolvedRouteID"])
     }
 
+    private enum PreparePeer { case cancel, silent, badHello, badWire, badJSON, slowTerminal }
+
+    func testPrepareCancellationBeforeHelloAck() throws { try exercisePreparePeer(.cancel) }
+    func testPrepareDeadlineBeforeHelloAck() throws { try exercisePreparePeer(.silent) }
+    func testPrepareMalformedTerminalIsUnknown() throws {
+        try exercisePreparePeer(.badHello)
+        try exercisePreparePeer(.badWire)
+        try exercisePreparePeer(.badJSON)
+    }
+    func testPrepareTerminalMayOutlastHelloDeadline() throws { try exercisePreparePeer(.slowTerminal) }
+
+    private func exercisePreparePeer(_ scenario: PreparePeer) throws {
+        let target = try CanonicalUDID(canonicalString: "SDK-HELLO-\(UUID().uuidString)")
+        let lock = try RuntimeLock.acquireForRuntimeStartup(for: target)
+        let listener = try RuntimeListener.bind(for: target, whileHolding: lock) { _ in XCTFail("socket watch") }
+        defer { try? listener.shutdownExpected(); _ = unlink(lock.path) }
+        let token = RuntimeRequestWait()
+        let client = try RuntimeClient.testing(canonicalAppPath: CanonicalAppPath(
+            canonicalBundlePath: "/Applications/PulsePhone.app")).interruptible(token)
+        let requestID = CanonicalUUID(value: UUID())
+        let finished = DispatchSemaphore(value: 0)
+        let errors = LockedErrorStore()
+        DispatchQueue.global().async {
+            defer { finished.signal() }
+            do {
+                let response = try client.request(operation: .runtimePrepareCapabilities, canonicalUDID: target,
+                    body: Self.object([("canonicalUDID", .string(target.rawValue)), ("mode", .string("waitForTerminal"))]),
+                    activation: .existingOnly, requestID: requestID, timeoutSeconds: nil)
+                XCTAssertEqual(response.result["outcome"]?.stringValue, "succeeded")
+            } catch { errors.store(error) }
+        }
+        let peer = try listener.withUnsafeListeningSocket { fd -> Int32 in
+            var ready = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&ready, 1, 2000) == 1 else { throw POSIXError(.ETIMEDOUT) }
+            return accept(fd, nil, nil)
+        }
+        guard peer >= 0 else { throw POSIXError(.ECONNREFUSED) }
+        defer { _ = Darwin.close(peer) }
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        XCTAssertEqual(setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)), 0)
+        func frame() throws -> [UInt8] {
+            func read(_ count: Int) throws -> [UInt8] {
+                var bytes = [UInt8](repeating: 0, count: count)
+                guard recv(peer, &bytes, count, MSG_WAITALL) == count else { throw POSIXError(.EIO) }
+                return bytes
+            }
+            let header = try read(RuntimeWireFrame.headerByteCount)
+            return header + (try read(header.suffix(4).reduce(0) { $0 * 256 + Int($1) }))
+        }
+        func sendFrame(_ bytes: [UInt8]) {
+            XCTAssertEqual(send(peer, bytes, bytes.count, MSG_NOSIGNAL), bytes.count)
+        }
+        let hello = try RuntimeHandshakeCodec.decodeHello(frame())
+        XCTAssertFalse(token.submissionStarted)
+        if scenario == .badHello {
+            sendFrame([UInt8](repeating: 0, count: RuntimeWireFrame.headerByteCount))
+            XCTAssertEqual(finished.wait(timeout: .now() + 2), .success)
+            XCTAssertFalse(token.submissionStarted)
+            XCTAssertEqual(PulsePhoneDevice.submissionError(try XCTUnwrap(errors.error), commandID: "device.prepare"),
+                           .protocolViolation)
+        } else if scenario == .cancel || scenario == .silent {
+            if scenario == .cancel { token.interrupt() }
+            guard finished.wait(timeout: .now() + (scenario == .cancel ? 1 : 8)) == .success else {
+                return XCTFail("reader still blocked awaiting hello")
+            }
+            XCTAssertFalse(token.submissionStarted)
+            if scenario == .cancel {
+                XCTAssertEqual(errors.error as? RuntimeClientError, .interrupted)
+            } else {
+                XCTAssertEqual(PulsePhoneDevice.submissionError(try XCTUnwrap(errors.error), commandID: "device.prepare"),
+                               .timedOut(commandID: "device.prepare"))
+            }
+        } else {
+            sendFrame(try RuntimeHandshakeCodec.encodeAck(RuntimeHelloAck(runtimeBuildID: "test",
+                compatibility: hello.compatibility, connectionID: CanonicalUUID(value: UUID()),
+                canonicalUDID: target, runtimeEpoch: 1, quiescing: false)))
+            XCTAssertEqual(try RuntimeWireFrameCodec.decode(frame()).messageType, .request)
+            XCTAssertTrue(token.submissionStarted)
+            var payload = Array("{".utf8)
+            if scenario == .slowTerminal {
+                usleep(useconds_t(RuntimeClient.handshakeTimeoutSeconds * 1_000_000 + 300_000))
+                payload = RepositoryCanonicalJSON.encodeDocument(try Self.object([
+                    ("schemaVersion", .number(.uint64(1))), ("requestID", .string(requestID.canonicalString)),
+                    ("payload", .object(try Self.object([("operation", .string(RuntimeOperationID.runtimePrepareCapabilities.rawValue)),
+                        ("result", .object(try Self.object([("outcome", .string("succeeded"))])))])))
+                ]))
+            }
+            var response = try RuntimeWireFrameCodec.encode(RuntimeWireFrame(messageType: .response, payload: payload))
+            if scenario == .badWire { response[0] = 0 }
+            sendFrame(response)
+            XCTAssertEqual(finished.wait(timeout: .now() + 2), .success)
+            if scenario == .slowTerminal { XCTAssertNil(errors.error) }
+            else {
+                let failure = PulsePhoneDevice.submissionError(try XCTUnwrap(errors.error), commandID: "device.prepare")
+                XCTAssertEqual(failure, .outcomeUnknown(commandID: "device.prepare", commitState: "unknown"))
+                XCTAssertTrue(failure.runtimeMayContinue)
+            }
+        }
+        var byte: UInt8 = 0
+        XCTAssertEqual(recv(peer, &byte, 1, 0), 0, "no extra business request")
+        try listener.withUnsafeListeningSocket { fd in
+            var ready = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            XCTAssertEqual(poll(&ready, 1, 0), 0, "no reconnect/replay")
+        }
+    }
+
     func testSDKInterruptAfterSocketDispatchDoesNotReplayOrWaitForTerminal() throws {
         let target = try CanonicalUDID(canonicalString: "SDK-WAIT-\(UUID().uuidString)")
         let accepted = DispatchSemaphore(value: 0)

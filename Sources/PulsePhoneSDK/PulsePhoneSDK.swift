@@ -400,6 +400,8 @@ public struct PulsePhone: Sendable {
         case ProductionRuntimeLiveSessionError.operationFailed(let code),
              LocalDeviceFactsProbeError.remoteFailure(let code), RuntimeBootstrapCoordinatorError.runtimeFailed(let code):
             return .operationFailed(code: code, message: nil)
+        case is RuntimeWireCodecError, is RepositoryCanonicalJSONError:
+            return .protocolViolation
         case LiveAttachError.invalidConnectionEpoch, LiveAttachError.invalidStateRevision:
             // A zero epoch/revision cannot authorize input, even after a valid hello.
             return .protocolViolation
@@ -514,8 +516,8 @@ public struct PulsePhoneDevice: Sendable {
                     }
                 }
             } catch RuntimeClientError.interrupted {
-                // RuntimeRequestWait.arm rejected this request before its write.
-                // Once armed, shutdown surfaces as transport loss, not cancellation.
+                // The connection lease or pre-write gate was interrupted.
+                // After the gate, shutdown surfaces as transport loss.
                 throw PulsePhoneError.cancelled(commandID: command)
             }
         } onCancel: { token.interrupt() }

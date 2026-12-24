@@ -324,6 +324,7 @@ public enum ProductionRuntimeContractIdentity {
 }
 
 public struct RuntimeClient: Sendable {
+    static let handshakeTimeoutSeconds = 5
     public static let requestTimeoutSeconds = 60
     public static let preparationRequestTimeoutSeconds = 20 * 60 + 10
     public static let installRequestTimeoutSeconds = 30 * 60 + 10
@@ -440,9 +441,7 @@ public struct RuntimeClient: Sendable {
                 to: descriptor
             )
             while true {
-                let frame = try RuntimeWireFrameCodec.decode(
-                    readFrame(from: descriptor)
-                )
+                let frame = try decodeReply(readFrame(from: descriptor))
                 guard frame.messageType != .protocolError else {
                     throw RuntimeClientError.invalidResponse
                 }
@@ -541,20 +540,21 @@ public struct RuntimeClient: Sendable {
             canonicalUDID: canonicalUDID,
             activation: activation,
             clientInstanceID: clientInstanceID,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds,
+            handshakeWait: requestWait
         )
         defer { _ = Darwin.close(descriptor) }
-        try requestWait?.arm(descriptor)
         defer { requestWait?.disarm() }
         try writeRequest(
             operation: operation,
             body: body,
             requestID: requestID,
-            to: descriptor
+            to: descriptor,
+            wait: requestWait
         )
         while true {
             let bytes = try readFrame(from: descriptor)
-            let frame = try RuntimeWireFrameCodec.decode(bytes)
+            let frame = try decodeReply(bytes)
             guard frame.messageType != .protocolError else {
                 throw RuntimeClientError.invalidResponse
             }
@@ -591,21 +591,22 @@ public struct RuntimeClient: Sendable {
         let (descriptor, acknowledgement) = try openNormalConnection(
             canonicalUDID: canonicalUDID,
             activation: activation,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds,
+            handshakeWait: requestWait
         )
         defer { _ = Darwin.close(descriptor) }
-        try requestWait?.arm(descriptor)
         defer { requestWait?.disarm() }
         try writeRequest(
             operation: .commandSubmit,
             body: body,
             requestID: requestID,
-            to: descriptor
+            to: descriptor,
+            wait: requestWait
         )
         var artifact: (id: CanonicalUUID, value: ScreenshotReceivedArtifact)?
         while true {
             let received = try readFrameReceivingDescriptor(from: descriptor)
-            let frame = try RuntimeWireFrameCodec.decode(received.bytes)
+            let frame = try decodeReply(received.bytes, transferred: received.descriptor)
             switch frame.messageType {
             case .progress:
                 guard received.descriptor == nil else {
@@ -685,17 +686,18 @@ public struct RuntimeClient: Sendable {
             canonicalUDID: canonicalUDID,
             activation: activation,
             clientInstanceID: clientInstanceID,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds,
+            handshakeWait: interruption?.requestWait
         )
         defer { _ = Darwin.close(descriptor) }
         do {
-            try interruption?.requestWait.arm(descriptor)
             defer { interruption?.requestWait.disarm() }
             try writeRequest(
                 operation: .commandSubmit,
                 body: body,
                 requestID: requestID,
-                to: descriptor
+                to: descriptor,
+                wait: interruption?.requestWait
             )
             let interruptionRegistration = interruption?.register {
                 try? sendOwnedCancellation(
@@ -713,7 +715,7 @@ public struct RuntimeClient: Sendable {
             var annotation: RuntimeClientElementAnnotationArtifact?
             while true {
                 let received = try readFrameReceivingDescriptor(from: descriptor)
-            let frame = try RuntimeWireFrameCodec.decode(received.bytes)
+            let frame = try decodeReply(received.bytes, transferred: received.descriptor)
             switch frame.messageType {
             case .progress:
                 guard received.descriptor == nil else {
@@ -884,8 +886,10 @@ public struct RuntimeClient: Sendable {
         canonicalUDID: CanonicalUDID,
         activation: RuntimeClientActivation,
         clientInstanceID: CanonicalUUID = CanonicalUUID(value: UUID()),
-        timeoutSeconds: Int? = Self.requestTimeoutSeconds
+        timeoutSeconds: Int? = Self.requestTimeoutSeconds,
+        handshakeWait: RuntimeRequestWait? = nil
     ) throws -> (Int32, RuntimeHelloAck) {
+        try handshakeWait?.checkCancellation()
         try validateInstallation?()
         if case .ensureRunning = activation {
             _ = try RuntimeBootstrapCoordinator().ensureRunning(
@@ -893,11 +897,14 @@ public struct RuntimeClient: Sendable {
                 from: canonicalAppPath
             )
         }
+        // Only hello is bounded here. Explicit preparation waits for its own
+        // terminal, even when that takes longer than the handshake deadline.
+        let limit = min(timeoutSeconds ?? Self.handshakeTimeoutSeconds, Self.handshakeTimeoutSeconds)
         let descriptor: Int32
         do {
             descriptor = try connect(
                 canonicalUDID: canonicalUDID,
-                timeoutSeconds: timeoutSeconds
+                timeoutSeconds: limit, handshakeWait: handshakeWait
             )
         } catch let error as RuntimeClientError {
             guard case .socketUnavailable = error,
@@ -908,16 +915,19 @@ public struct RuntimeClient: Sendable {
             // The trusted socket node can survive just long enough for the old
             // Runtime to be classified as alive after its listener has closed.
             // Wait for that verified generation to settle before replacing it.
+            try handshakeWait?.checkCancellation()
             _ = try RuntimeBootstrapCoordinator().recoverAfterSocketUnavailable(
                 for: canonicalUDID,
                 from: canonicalAppPath
             )
             descriptor = try connect(
                 canonicalUDID: canonicalUDID,
-                timeoutSeconds: timeoutSeconds
+                timeoutSeconds: limit, handshakeWait: handshakeWait
             )
         }
         do {
+            try handshakeWait?.checkCancellation()
+            let deadline = DispatchTime.now() + .seconds(limit)
             let hello = try RuntimeHello(
                 wireRange: RuntimeWireRange(minimum: 1, maximum: 1),
                 clientBuildID: clientBuildID,
@@ -929,7 +939,7 @@ public struct RuntimeClient: Sendable {
                 RuntimeHandshakeCodec.encodeHello(hello),
                 to: descriptor
             )
-            let helloBytes = try readFrame(from: descriptor)
+            let helloBytes = try readFrame(from: descriptor, deadline: deadline)
             let helloFrame = try RuntimeWireFrameCodec.decode(helloBytes)
             if helloFrame.messageType == .helloReject {
                 _ = try RuntimeHandshakeCodec.decodeReject(helloBytes)
@@ -945,9 +955,14 @@ public struct RuntimeClient: Sendable {
             guard !acknowledgement.quiescing else {
                 throw RuntimeClientError.runtimeStopping
             }
+            try configure(descriptor, timeoutSeconds: timeoutSeconds)
+            handshakeWait?.disarm()
+            try handshakeWait?.checkCancellation()
             return (descriptor, acknowledgement)
         } catch {
+            handshakeWait?.disarm()
             _ = Darwin.close(descriptor)
+            try handshakeWait?.checkCancellation()
             throw error
         }
     }
@@ -1034,7 +1049,8 @@ public struct RuntimeClient: Sendable {
         operation: RuntimeOperationID,
         body: RepositoryJSONObject,
         requestID: CanonicalUUID,
-        to descriptor: Int32
+        to descriptor: Int32,
+        wait: RuntimeRequestWait? = nil
     ) throws {
         let payload = try object([
             ("body", .object(body)),
@@ -1045,18 +1061,18 @@ public struct RuntimeClient: Sendable {
             ("requestID", .string(requestID.canonicalString)),
             ("schemaVersion", .number(.uint64(1))),
         ])
-        try writeAll(
-            RuntimeWireFrameCodec.encode(RuntimeWireFrame(
-                messageType: .request,
-                payload: RepositoryCanonicalJSON.encodeDocument(request)
-            )),
-            to: descriptor
-        )
+        let bytes = try RuntimeWireFrameCodec.encode(RuntimeWireFrame(
+            messageType: .request,
+            payload: RepositoryCanonicalJSON.encodeDocument(request)
+        ))
+        try wait?.arm(descriptor)
+        try writeAll(bytes, to: descriptor)
     }
 
     private func connect(
         canonicalUDID: CanonicalUDID,
-        timeoutSeconds: Int? = Self.requestTimeoutSeconds
+        timeoutSeconds: Int? = Self.requestTimeoutSeconds,
+        handshakeWait: RuntimeRequestWait? = nil
     ) throws -> Int32 {
         let path = try RuntimeSocketPath.current(for: canonicalUDID).path
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
@@ -1064,7 +1080,12 @@ public struct RuntimeClient: Sendable {
             throw RuntimeClientError.socketUnavailable(errno: errno)
         }
         do {
+            try handshakeWait?.bindHandshake(descriptor)
             try configure(descriptor, timeoutSeconds: timeoutSeconds)
+            let flags = fcntl(descriptor, F_GETFL)
+            guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
+                throw RuntimeClientError.transportFailure(errno: errno)
+            }
             var address = try socketAddress(path: path)
             let addressLength = socklen_t(address.sun_len)
             let result = withUnsafePointer(to: &address) { pointer in
@@ -1072,8 +1093,19 @@ public struct RuntimeClient: Sendable {
                     Darwin.connect(descriptor, $0, addressLength)
                 }
             }
-            guard result == 0 else {
-                throw RuntimeClientError.socketUnavailable(errno: errno)
+            if result != 0 {
+                guard errno == EINPROGRESS else { throw RuntimeClientError.socketUnavailable(errno: errno) }
+                let deadline = DispatchTime.now() + .seconds(timeoutSeconds ?? Self.handshakeTimeoutSeconds)
+                try pollSocket(descriptor, events: Int16(POLLOUT), deadline: deadline, wait: handshakeWait)
+                var code: Int32 = 0
+                var size = socklen_t(MemoryLayout<Int32>.size)
+                guard getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &size) == 0 else {
+                    throw RuntimeClientError.transportFailure(errno: errno)
+                }
+                guard code == 0 else { throw RuntimeClientError.socketUnavailable(errno: code) }
+            }
+            guard fcntl(descriptor, F_SETFL, flags) == 0 else {
+                throw RuntimeClientError.transportFailure(errno: errno)
             }
             // The socket namespace is per UDID, not per app. Never send even
             // a hello to a generation from another installation.
@@ -1083,7 +1115,9 @@ public struct RuntimeClient: Sendable {
             }
             return descriptor
         } catch {
+            handshakeWait?.disarm()
             _ = Darwin.close(descriptor)
+            try handshakeWait?.checkCancellation()
             throw error
         }
     }
@@ -1119,8 +1153,7 @@ public struct RuntimeClient: Sendable {
         ) == 0 else {
             throw RuntimeClientError.transportFailure(errno: errno)
         }
-        guard let timeoutSeconds else { return }
-        var timeout = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
+        var timeout = timeval(tv_sec: timeoutSeconds ?? 0, tv_usec: 0)
         let size = socklen_t(MemoryLayout<timeval>.size)
         guard setsockopt(
             descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, size
@@ -1162,6 +1195,16 @@ public struct RuntimeClient: Sendable {
         return address
     }
 
+    // Only failures decoding replies are ambiguous submissions. Do not
+    // classify a local encoder or a malformed hello as a lost terminal.
+    private func decodeReply(_ bytes: [UInt8], transferred: Int32? = nil) throws -> RuntimeWireFrame {
+        do { return try RuntimeWireFrameCodec.decode(bytes) }
+        catch {
+            if let transferred { _ = Darwin.close(transferred) }
+            throw RuntimeClientError.invalidResponse
+        }
+    }
+
     private func parsePreparationProgress(
         _ frame: RuntimeWireFrame,
         requestID: CanonicalUUID
@@ -1169,7 +1212,7 @@ public struct RuntimeClient: Sendable {
         guard frame.messageType == .progress else {
             throw RuntimeClientError.invalidResponse
         }
-        let envelope = try RepositoryCanonicalJSON.parseDocument(
+        let envelope = try parseReplyDocument(
             frame.payload,
             maximumByteCount: 16 * 1_024
         )
@@ -1280,7 +1323,7 @@ public struct RuntimeClient: Sendable {
         requestID: CanonicalUUID,
         operation: RuntimeOperationID
     ) throws -> RepositoryJSONObject {
-        let object = try RepositoryCanonicalJSON.parseDocument(
+        let object = try parseReplyDocument(
             frame.payload,
             maximumByteCount: 256 * 1_024
         )
@@ -1296,10 +1339,27 @@ public struct RuntimeClient: Sendable {
         return result
     }
 
-    private func readFrame(from descriptor: Int32) throws -> [UInt8] {
+    private func pollSocket(_ descriptor: Int32, events: Int16, deadline: DispatchTime,
+                            wait: RuntimeRequestWait? = nil) throws {
+        var item = pollfd(fd: descriptor, events: events, revents: 0)
+        while true {
+            try wait?.checkCancellation()
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline.uptimeNanoseconds else { throw RuntimeClientError.transportFailure(errno: EAGAIN) }
+            let remaining = (deadline.uptimeNanoseconds - now + 999_999) / 1_000_000
+            // shutdown may not wake an unconnected socket. Recheck cancellation
+            // during connect; a connected hello reader is woken by shutdown.
+            let ms = min(remaining, wait == nil ? UInt64(Int32.max) : 50)
+            let result = poll(&item, 1, Int32(ms))
+            if result > 0 { return }
+            if result < 0 && errno != EINTR { throw RuntimeClientError.transportFailure(errno: errno) }
+        }
+    }
+
+    private func readFrame(from descriptor: Int32, deadline: DispatchTime? = nil) throws -> [UInt8] {
         let header = try readExact(
             RuntimeWireFrame.headerByteCount,
-            from: descriptor
+            from: descriptor, deadline: deadline
         )
         let payloadLength = Int(
             (UInt32(header[12]) << 24)
@@ -1310,7 +1370,7 @@ public struct RuntimeClient: Sendable {
         guard payloadLength <= 1 * 1_024 * 1_024 else {
             throw RuntimeClientError.invalidResponse
         }
-        return header + (try readExact(payloadLength, from: descriptor))
+        return header + (try readExact(payloadLength, from: descriptor, deadline: deadline))
     }
 
     private func readFrameReceivingDescriptor(
@@ -1414,7 +1474,7 @@ public struct RuntimeClient: Sendable {
         requestID: CanonicalUUID
     ) throws -> (id: CanonicalUUID, value: ScreenshotReceivedArtifact) {
         defer { _ = Darwin.close(descriptor) }
-        let metadata = try RepositoryCanonicalJSON.parseDocument(
+        let metadata = try parseReplyDocument(
             frame.payload,
             maximumByteCount: 256 * 1_024
         )
@@ -1469,7 +1529,7 @@ public struct RuntimeClient: Sendable {
         requestID: CanonicalUUID
     ) throws -> RuntimeClientElementAnnotationArtifact {
         defer { _ = Darwin.close(descriptor) }
-        let metadata = try RepositoryCanonicalJSON.parseDocument(
+        let metadata = try parseReplyDocument(
             frame.payload,
             maximumByteCount: 256 * 1_024
         )
@@ -1580,11 +1640,13 @@ public struct RuntimeClient: Sendable {
 
     private func readExact(
         _ count: Int,
-        from descriptor: Int32
+        from descriptor: Int32,
+        deadline: DispatchTime? = nil
     ) throws -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: count)
         var offset = 0
         while offset < count {
+            if let deadline { try pollSocket(descriptor, events: Int16(POLLIN), deadline: deadline) }
             let result = bytes.withUnsafeMutableBytes { buffer in
                 Darwin.read(
                     descriptor,
@@ -2291,7 +2353,7 @@ public final class ProductionRuntimeLiveSession: @unchecked Sendable {
         requestID: CanonicalUUID,
         operation: RuntimeOperationID
     ) throws -> RepositoryJSONObject {
-        let object = try RepositoryCanonicalJSON.parseDocument(
+        let object = try parseReplyDocument(
             frame.payload,
             maximumByteCount: 256 * 1_024
         )
@@ -2401,4 +2463,9 @@ public struct ProductionCommandSubmissionRuntime: CommandSubmissionRuntime {
             .terminal(terminal),
         ]
     }
+}
+
+private func parseReplyDocument(_ bytes: [UInt8], maximumByteCount: Int) throws -> RepositoryJSONObject {
+    do { return try RepositoryCanonicalJSON.parseDocument(bytes, maximumByteCount: maximumByteCount) }
+    catch { throw RuntimeClientError.invalidResponse }
 }

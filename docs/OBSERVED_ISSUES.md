@@ -1731,3 +1731,12 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 - 2026-12-24，`resolved`，High，TRD 06 坐标合同、10 §4。基于 `52db852` 新增 socket 用例，真实 coordinator 从 revision 0 attach，Helper fixture 报告匹配的横屏，首次 withPointer 仍 `capabilityUnavailable`（本地 `b1-red.log`）。原 admission 用 0 更新几何，SDK 也仅接受原 revision。
 - 本提交仅在同 epoch 且当前仍为 0 时由 Runtime 查询、核对并原子建立几何，SDK 按返回的同形非零 revision 断言各帧。`make quick` 13 项通过（`.pulsephone-local/b1-final.log`），含 `testSDKPointerEstablishesGeometryWithoutCaptureOnAttachAndReconnect`、错误方向、旧 epoch/零与非零过期状态、竞争更新、正常 cleanup、投影与 GUI 失败释放。真实 Runtime server 与模拟 USB/Helper，不代表实体 Duo 或外部进程触控验收。
+
+## OBS-053：准备请求在 hello 阶段无法取消且无上限
+
+- 2026-12-24，`resolved`，High，TRD 10 §3。`f443ff8` 后无应答 Unix socket 复现：取消后 1s 仍阻塞，显式 prepare 业务 timeout=nil 也用于 hello，静默 8s 仍阻塞。原 token 在握手后才绑定。
+- 本提交连接/hello 单独绑定可中断 FD，握手限时，恢复业务 timeout；在编码完成、开始业务写入时才置提交标志。真实 socket 定向 `make quick` 批次 24 项通过（`.pulsephone-local/b2-filter`、`b2-final.log`），取消 0.002s、静默超时 5.005s，均无业务字节或重连；5.3s 后 prepare 终态仍成功。含提交后取消、有效终态、annotation、FD、跨安装及兼容负例。不涵盖 bootstrap 进程启动中的即时取消。
+
+## OBS-054：损坏的 Runtime 回复丢失未知结果分类
+
+- 2026-12-24，`resolved`，Medium，TRD 10 §3。与 OBS-053 同批红测（`b2-red.log`），已收到业务请求的 peer 返回损坏帧头或不完整 JSON，codec/parser 异常均被降为 internalFailure。本提交在回复解码处归一为 invalidResponse，解码失败关闭随帧转移的 FD。`testPrepareMalformedTerminalIsUnknown` 验证两者均为 outcomeUnknown、runtimeMayContinue、无重放；坏 hello 不提交，按协议错误处理。
