@@ -1100,6 +1100,7 @@ enum ProductionLiveGeometryProjection {
         let orientationMatches = switch format.orientation {
         case .portrait:
             geometry.orientation == .portrait
+                || geometry.orientation == .portraitUpsideDown
         case .landscape:
             geometry.orientation == .landscapeLeft
                 || geometry.orientation == .landscapeRight

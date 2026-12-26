@@ -2088,6 +2088,17 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
             current: upsideDown,
             expectedConnectionEpoch: 7
         ).isAuthoritative)
+        XCTAssertEqual(
+            ProductionLiveGeometryProjection.presentationGeometry(
+                format: try LiveSamplePresentationFormat(
+                    sourceEpoch: 11,
+                    width: 1_170,
+                    height: 2_532
+                ),
+                current: upsideDown
+            ),
+            .current(upsideDown)
+        )
     }
 
     func testCaptureReadyReceiptRebindsProvisionalVideoAndEnablesPointer()

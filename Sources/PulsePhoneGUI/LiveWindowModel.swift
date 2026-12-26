@@ -41,9 +41,18 @@ public struct LiveSamplePresentationFormat: Equatable, Sendable {
     }
 
     public func aligns(with geometry: DisplayGeometryDTO) -> Bool {
-        let geometryOrientation: LiveSamplePresentationOrientation =
+        let geometrySizeOrientation: LiveSamplePresentationOrientation =
             geometry.logicalWidth > geometry.logicalHeight ? .landscape : .portrait
-        guard geometryOrientation == orientation else { return false }
+        guard geometrySizeOrientation == orientation else { return false }
+        let orientationMatches = switch orientation {
+        case .portrait:
+            geometry.orientation == .portrait
+                || geometry.orientation == .portraitUpsideDown
+        case .landscape:
+            geometry.orientation == .landscapeLeft
+                || geometry.orientation == .landscapeRight
+        }
+        guard orientationMatches else { return false }
         let width = Double(geometry.logicalWidth)
         let height = Double(geometry.logicalHeight)
         let geometryShape = min(width, height) / max(width, height)

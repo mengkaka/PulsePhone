@@ -185,6 +185,51 @@ final class LiveWindowTests: XCTestCase {
         }
     }
 
+    func testSamplePresentationAlignsRequiresMatchingOrientationFamily() throws {
+        let landscapeVideo = try LiveSamplePresentationFormat(
+            sourceEpoch: 6, width: 1_718, height: 1_200
+        )
+        let portraitVideo = try LiveSamplePresentationFormat(
+            sourceEpoch: 6, width: 1_200, height: 1_718, formatRevision: 2
+        )
+
+        let mismatchedLandscape = try DisplayGeometryDTO(
+            connectionEpoch: 2,
+            geometryRevision: 1,
+            logicalHeight: 1_668,
+            logicalWidth: 2_388,
+            orientation: .portrait
+        )
+        XCTAssertFalse(landscapeVideo.aligns(with: mismatchedLandscape))
+
+        let validLandscapeLeft = try DisplayGeometryDTO(
+            connectionEpoch: 2,
+            geometryRevision: 2,
+            logicalHeight: 1_668,
+            logicalWidth: 2_388,
+            orientation: .landscapeLeft
+        )
+        XCTAssertTrue(landscapeVideo.aligns(with: validLandscapeLeft))
+
+        let mismatchedPortrait = try DisplayGeometryDTO(
+            connectionEpoch: 2,
+            geometryRevision: 3,
+            logicalHeight: 2_388,
+            logicalWidth: 1_668,
+            orientation: .landscapeRight
+        )
+        XCTAssertFalse(portraitVideo.aligns(with: mismatchedPortrait))
+
+        let validPortraitUpsideDown = try DisplayGeometryDTO(
+            connectionEpoch: 2,
+            geometryRevision: 4,
+            logicalHeight: 2_388,
+            logicalWidth: 1_668,
+            orientation: .portraitUpsideDown
+        )
+        XCTAssertTrue(portraitVideo.aligns(with: validPortraitUpsideDown))
+    }
+
     func testGeometryLossFallsBackToCaptureFormat() throws {
         var model = try makeModel()
         try model.updateCaptureActiveFormat(LiveCaptureActiveFormat(

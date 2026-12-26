@@ -1205,6 +1205,36 @@ func displayGeometryResult(response map[string]any) (map[string]any, error) {
 	return projectDisplay(panel)
 }
 
+func parseDisplayRotationDegrees(value string) (int, bool) {
+	switch value {
+	case "rot0":
+		return 0, true
+	case "rot90":
+		return 90, true
+	case "rot180":
+		return 180, true
+	case "rot270":
+		return 270, true
+	default:
+		return 0, false
+	}
+}
+
+func displayOrientationName(degrees int) string {
+	switch ((degrees % 360) + 360) % 360 {
+	case 0:
+		return "portrait"
+	case 90:
+		return "landscapeRight"
+	case 180:
+		return "portraitUpsideDown"
+	case 270:
+		return "landscapeLeft"
+	default:
+		return ""
+	}
+}
+
 func projectDisplay(primary map[string]any) (map[string]any, error) {
 	native, ok := primary["nativeSize"].([]any)
 	if !ok || len(native) != 2 {
@@ -1212,12 +1242,30 @@ func projectDisplay(primary map[string]any) (map[string]any, error) {
 	}
 	width, okW := positiveInteger(native[0])
 	height, okH := positiveInteger(native[1])
-	orientation := map[string]string{"rot0": "portrait", "rot90": "landscapeRight", "rot180": "portraitUpsideDown", "rot270": "landscapeLeft"}[stringValue(primary["currentOrientation"])]
-	if !okW || !okH || orientation == "" {
+	currentDegrees, okCurrent := parseDisplayRotationDegrees(stringValue(primary["currentOrientation"]))
+	if !okW || !okH || !okCurrent {
 		return nil, errors.New("invalid primary display geometry")
 	}
-	if strings.HasPrefix(orientation, "landscape") {
+	nativeDegrees := 0
+	if rawNative, exists := primary["nativeOrientation"]; exists && rawNative != nil {
+		rawText, okType := rawNative.(string)
+		parsed, okNative := parseDisplayRotationDegrees(rawText)
+		if !okType || !okNative {
+			return nil, errors.New("invalid primary display native orientation")
+		}
+		nativeDegrees = parsed
+	}
+	effectiveDegrees := (nativeDegrees + currentDegrees) % 360
+	orientation := displayOrientationName(effectiveDegrees)
+	if currentDegrees == 90 || currentDegrees == 270 {
 		width, height = height, width
+	}
+	if width != height {
+		isLandscapeSize := width > height
+		isLandscapeOrientation := effectiveDegrees == 90 || effectiveDegrees == 270
+		if isLandscapeSize != isLandscapeOrientation {
+			return nil, errors.New("inconsistent primary display geometry")
+		}
 	}
 	return map[string]any{"disposition": "acknowledged", "logicalHeight": int64(height), "logicalWidth": int64(width), "orientation": orientation, "resolvedRouteID": "coredevice.displayGeometry.query"}, nil
 }

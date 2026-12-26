@@ -306,6 +306,64 @@ func TestDisplayGeometryProjectionMatchesPythonPrimaryInternalContract(t *testin
 	}
 }
 
+func TestDisplayGeometryProjectionComposesNativeOrientation(t *testing.T) {
+	// iPad8,1 reports a landscape native panel (2388x1668) mounted at rot270.
+	cases := []struct {
+		name               string
+		nativeSize         []any
+		nativeOrientation  any
+		currentOrientation string
+		wantWidth          int64
+		wantHeight         int64
+		wantOrientation    string
+	}{
+		{name: "ipad rot270 landscapeLeft", nativeSize: []any{int64(2388), int64(1668)}, nativeOrientation: "rot270", currentOrientation: "rot0", wantWidth: 2388, wantHeight: 1668, wantOrientation: "landscapeLeft"},
+		{name: "ipad rot270 portrait", nativeSize: []any{int64(2388), int64(1668)}, nativeOrientation: "rot270", currentOrientation: "rot90", wantWidth: 1668, wantHeight: 2388, wantOrientation: "portrait"},
+		{name: "ipad rot270 landscapeRight", nativeSize: []any{int64(2388), int64(1668)}, nativeOrientation: "rot270", currentOrientation: "rot180", wantWidth: 2388, wantHeight: 1668, wantOrientation: "landscapeRight"},
+		{name: "ipad rot270 portraitUpsideDown", nativeSize: []any{int64(2388), int64(1668)}, nativeOrientation: "rot270", currentOrientation: "rot270", wantWidth: 1668, wantHeight: 2388, wantOrientation: "portraitUpsideDown"},
+		{name: "native rot90 landscapeRight", nativeSize: []any{int64(2388), int64(1668)}, nativeOrientation: "rot90", currentOrientation: "rot0", wantWidth: 2388, wantHeight: 1668, wantOrientation: "landscapeRight"},
+		{name: "native rot90 portraitUpsideDown", nativeSize: []any{int64(2388), int64(1668)}, nativeOrientation: "rot90", currentOrientation: "rot90", wantWidth: 1668, wantHeight: 2388, wantOrientation: "portraitUpsideDown"},
+		{name: "native rot90 landscapeLeft", nativeSize: []any{int64(2388), int64(1668)}, nativeOrientation: "rot90", currentOrientation: "rot180", wantWidth: 2388, wantHeight: 1668, wantOrientation: "landscapeLeft"},
+		{name: "native rot90 portrait", nativeSize: []any{int64(2388), int64(1668)}, nativeOrientation: "rot90", currentOrientation: "rot270", wantWidth: 1668, wantHeight: 2388, wantOrientation: "portrait"},
+		{name: "native rot180 portraitUpsideDown", nativeSize: []any{int64(1170), int64(2532)}, nativeOrientation: "rot180", currentOrientation: "rot0", wantWidth: 1170, wantHeight: 2532, wantOrientation: "portraitUpsideDown"},
+		{name: "native rot180 portrait", nativeSize: []any{int64(1170), int64(2532)}, nativeOrientation: "rot180", currentOrientation: "rot180", wantWidth: 1170, wantHeight: 2532, wantOrientation: "portrait"},
+		{name: "iphone explicit rot0 landscapeLeft", nativeSize: []any{int64(1170), int64(2532)}, nativeOrientation: "rot0", currentOrientation: "rot270", wantWidth: 2532, wantHeight: 1170, wantOrientation: "landscapeLeft"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := displayGeometryResult(map[string]any{
+				"displays": []any{map[string]any{
+					"primary":            true,
+					"external":           false,
+					"nativeSize":         tc.nativeSize,
+					"nativeOrientation":  tc.nativeOrientation,
+					"currentOrientation": tc.currentOrientation,
+				}},
+			})
+			if err != nil {
+				t.Fatalf("displayGeometryResult failed: %v", err)
+			}
+			if result["logicalWidth"] != tc.wantWidth || result["logicalHeight"] != tc.wantHeight || result["orientation"] != tc.wantOrientation {
+				t.Fatalf("got %#v, want %dx%d %s", result, tc.wantWidth, tc.wantHeight, tc.wantOrientation)
+			}
+		})
+	}
+
+	for name, display := range map[string]map[string]any{
+		"invalid nativeOrientation string": {"primary": true, "external": false, "nativeSize": []any{int64(2388), int64(1668)}, "nativeOrientation": "faceUp", "currentOrientation": "rot0"},
+		"invalid nativeOrientation type":   {"primary": true, "external": false, "nativeSize": []any{int64(2388), int64(1668)}, "nativeOrientation": int64(270), "currentOrientation": "rot0"},
+		"landscape nativeSize with rot0":   {"primary": true, "external": false, "nativeSize": []any{int64(2388), int64(1668)}, "nativeOrientation": "rot0", "currentOrientation": "rot0"},
+		"landscape nativeSize missing rot": {"primary": true, "external": false, "nativeSize": []any{int64(2388), int64(1668)}, "currentOrientation": "rot0"},
+		"portrait nativeSize with rot270":  {"primary": true, "external": false, "nativeSize": []any{int64(1170), int64(2532)}, "nativeOrientation": "rot270", "currentOrientation": "rot0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := displayGeometryResult(map[string]any{"displays": []any{display}}); err == nil {
+				t.Fatalf("accepted inconsistent display %#v", display)
+			}
+		})
+	}
+}
+
 func TestDisplayGeometryReopensServiceOnceAfterInvocationFailure(t *testing.T) {
 	first := &CoreDeviceService{}
 	second := &CoreDeviceService{}
