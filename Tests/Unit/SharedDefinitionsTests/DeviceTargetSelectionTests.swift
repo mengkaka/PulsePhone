@@ -15,6 +15,7 @@ final class DeviceTargetSelectionTests: XCTestCase {
         XCTAssertEqual(model.schemaVersion, 1)
         XCTAssertEqual(model.defaultTransport, FactsProbeTransport.usb.rawValue)
         XCTAssertEqual(model.defaultDeviceClass, "iPhone")
+        XCTAssertEqual(model.defaultDeviceClasses, ["iPhone", "iPad"])
         XCTAssertEqual(model.ordering, "canonicalASCIIBytes")
         XCTAssertEqual(model.deviceLimit, LocalDeviceFactsProbe.deviceLimit)
         XCTAssertFalse(model.compatibilityFallbackAllowed)
@@ -69,19 +70,21 @@ final class DeviceTargetSelectionTests: XCTestCase {
         XCTAssertFalse(snapshot.devices.contains { $0.rawTransportUDID == "WIRELESS" })
     }
 
-    func testIPadOnlySnapshotHasNoDefaultTargetButBindsExplicitly() throws {
+    func testIPadOnlySnapshotSelectsCanonicalFirstIPadByDefaultAndBindsExplicitly() throws {
         let snapshot = try materialize([
-            (1, "IPAD", "iPad"),
             (2, "IPAD2", "iPad"),
+            (1, "IPAD", "iPad"),
         ])
 
-        XCTAssertTrue(DeviceEligibility.defaultEligibleDevices(in: snapshot).isEmpty)
-        XCTAssertFalse(snapshot.devices.isEmpty)
-        XCTAssertThrowsError(
-            try DeviceTargetSelector.select(from: snapshot)
-        ) { error in
-            XCTAssertEqual(error as? DeviceTargetSelectorError, .noDeviceConnected)
-        }
+        XCTAssertEqual(
+            DeviceEligibility.defaultEligibleDevices(in: snapshot)
+                .map(\.canonicalUDID.rawValue),
+            ["IPAD", "IPAD2"]
+        )
+        let selected = try DeviceTargetSelector.select(from: snapshot)
+        XCTAssertEqual(selected.source, .defaultCanonicalFirst)
+        XCTAssertEqual(selected.device.canonicalUDID.rawValue, "IPAD")
+        XCTAssertEqual(selected.device.facts.deviceClass, "iPad")
 
         let explicit = try DeviceTargetSelector.select(
             explicit: CanonicalUDID(canonicalString: "IPAD2"),
@@ -94,34 +97,47 @@ final class DeviceTargetSelectionTests: XCTestCase {
         XCTAssertEqual(explicit.device.facts.deviceClass, "iPad")
     }
 
-    func testDefaultSelectionIgnoresIPadWhenAnIPhoneIsConnected() throws {
+    func testDefaultSelectionPrioritizesIPhoneOverIPadRegardlessOfUDIDOrder() throws {
         let snapshot = try materialize([
-            (1, "IPAD", "iPad"),
+            (1, "0000", "iPad"),
             (2, "B", "iPhone"),
             (3, "A", "iPhone"),
+            (4, "IPAD", "iPad"),
         ])
 
         XCTAssertEqual(
             DeviceEligibility.defaultEligibleDevices(in: snapshot)
                 .map(\.canonicalUDID.rawValue),
-            ["A", "B"]
+            ["A", "B", "0000", "IPAD"]
         )
-        XCTAssertEqual(
-            try DeviceTargetSelector.select(from: snapshot)
-                .device.canonicalUDID.rawValue,
-            "A"
-        )
+        let selected = try DeviceTargetSelector.select(from: snapshot)
+        XCTAssertEqual(selected.source, .defaultCanonicalFirst)
+        XCTAssertEqual(selected.device.canonicalUDID.rawValue, "A")
+        XCTAssertEqual(selected.device.facts.deviceClass, "iPhone")
         XCTAssertEqual(
             snapshot.canonicalUDIDs.map(\.rawValue),
-            ["A", "B", "IPAD"]
+            ["0000", "A", "B", "IPAD"]
         )
         XCTAssertEqual(
             try DeviceTargetSelector.select(
-                explicit: CanonicalUDID(canonicalString: "IPAD"),
+                explicit: CanonicalUDID(canonicalString: "0000"),
                 from: snapshot
             ).device.facts.deviceClass,
             "iPad"
         )
+    }
+
+    func testUnsupportedDeviceClassOnlySnapshotHasNoDefaultTarget() throws {
+        let snapshot = try materialize([
+            (1, "IPOD", "iPod"),
+        ])
+
+        XCTAssertTrue(DeviceEligibility.defaultEligibleDevices(in: snapshot).isEmpty)
+        XCTAssertThrowsError(
+            try DeviceTargetSelector.select(from: snapshot)
+        ) { error in
+            XCTAssertEqual(error as? DeviceTargetSelectorError, .noDeviceConnected)
+        }
     }
 
     func testTargetBindingFixture() throws {
@@ -292,6 +308,7 @@ private struct SelectionInput: Decodable {
 private struct DeviceTargetModelFixture: Decodable {
     let compatibilityFallbackAllowed: Bool
     let defaultDeviceClass: String
+    let defaultDeviceClasses: [String]
     let defaultTransport: String
     let deviceLimit: Int
     let ordering: String

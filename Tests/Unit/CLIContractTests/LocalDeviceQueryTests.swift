@@ -52,20 +52,32 @@ final class LocalDeviceQueryTests: XCTestCase {
         XCTAssertEqual(result.canonicalUDID.rawValue, "BBBB")
     }
 
-    func testDeviceInfoWithOnlyAnIPadConnectedFailsClosedAsNoDeviceConnected() throws {
+    func testDeviceInfoWithOnlyIPadsConnectedSelectsCanonicalFirstIPad() throws {
         let queries = LocalDeviceQueries(snapshot: try makeSnapshot([
-            device("AAAA", deviceClass: "iPad"),
-            device("BBBB", deviceClass: "iPad"),
+            device("BBBB", name: "Second Pad", deviceClass: "iPad"),
+            device("AAAA", name: "First Pad", deviceClass: "iPad"),
         ]))
-        XCTAssertThrowsError(try queries.deviceInfo()) { error in
+        let info = try queries.deviceInfo()
+        XCTAssertEqual(info.canonicalUDID.rawValue, "AAAA")
+        XCTAssertEqual(info.deviceClass, "iPad")
+        XCTAssertEqual(info.name, "First Pad")
+
+        let status = try queries.deviceStatus()
+        XCTAssertEqual(status.canonicalUDID.rawValue, "AAAA")
+        XCTAssertEqual(status.name, "First Pad")
+
+        let unsupportedOnly = LocalDeviceQueries(snapshot: try makeSnapshot([
+            device("CCCC", name: "Pod", deviceClass: "iPod"),
+        ]))
+        XCTAssertThrowsError(try unsupportedOnly.deviceInfo()) { error in
             XCTAssertEqual(error as? LocalDeviceQueryError, .noDeviceConnected)
         }
-        XCTAssertThrowsError(try queries.deviceStatus()) { error in
+        XCTAssertThrowsError(try unsupportedOnly.deviceStatus()) { error in
             XCTAssertEqual(error as? LocalDeviceQueryError, .noDeviceConnected)
         }
     }
 
-    func testDeviceInfoExplicitIPadTargetIsReportedWithItsOwnClass() throws {
+    func testDeviceInfoIPadTargetIsReportedWithItsOwnClassForDefaultAndExplicitLookup() throws {
         let queries = LocalDeviceQueries(snapshot: try makeSnapshot([
             device("AAAA", name: "Pad", deviceClass: "iPad"),
         ]))
@@ -76,18 +88,21 @@ final class LocalDeviceQueryTests: XCTestCase {
         XCTAssertEqual(result.deviceClass, "iPad")
         XCTAssertEqual(result.name, "Pad")
         XCTAssertEqual(result.probeProvenance, .snapshot)
-        // The human entry needs the explicit target too: an iPad is never a default target.
-        XCTAssertThrowsError(
-            try DeviceInfoCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(outputMode: .human)
-        ) { error in
-            XCTAssertEqual(error as? LocalDeviceQueryError, .noDeviceConnected)
-        }
-        let human = try DeviceInfoCommand(queries: PulsePhoneDiscovery(fixture: queries)).run(
+
+        let defaultHuman = try DeviceInfoCommand(
+            queries: PulsePhoneDiscovery(fixture: queries)
+        ).run(outputMode: .human)
+        XCTAssertTrue(defaultHuman.contains("Class: iPad"))
+        XCTAssertFalse(defaultHuman.contains("Class: iPhone"))
+
+        let explicitHuman = try DeviceInfoCommand(
+            queries: PulsePhoneDiscovery(fixture: queries)
+        ).run(
             canonicalUDID: CanonicalUDID(canonicalString: "AAAA"),
             outputMode: .human
         )
-        XCTAssertTrue(human.contains("Class: iPad"))
-        XCTAssertFalse(human.contains("Class: iPhone"))
+        XCTAssertTrue(explicitHuman.contains("Class: iPad"))
+        XCTAssertFalse(explicitHuman.contains("Class: iPhone"))
     }
 
     func testDevicesListsIPadByDeviceClassWithoutASupportedField() throws {

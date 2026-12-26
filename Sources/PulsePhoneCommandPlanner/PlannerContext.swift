@@ -116,10 +116,9 @@ public enum CompatibilityDisposition: Equatable, Sendable {
 }
 
 public enum CommandCompatibility {
-  /// Device classes the evaluator accepts as a target. This is the
-  /// `targetCompatibility` set, not the default-selection set: only
-  /// iPhone is default-eligible (`DeviceEligibility.isDefaultEligible`),
-  /// and iPad carries no verified or released capability claim.
+  /// Device classes the evaluator accepts as a target. Both iPhone and iPad
+  /// are default-eligible (`DeviceEligibility.isDefaultEligible`), with iPhone
+  /// prioritized ahead of iPad when omitting `--udid`.
   public static let targetCompatibleDeviceClasses: Set<String> = ["iPhone", "iPad"]
 
   public static func evaluate(
