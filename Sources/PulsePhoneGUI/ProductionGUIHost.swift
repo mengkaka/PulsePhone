@@ -2628,16 +2628,44 @@ public final class ProductionGUIHostWindowController:
     }
 
     @MainActor
+    private func keyboardCaptureUnavailableMessage(
+        in state: ProductionGUIHostWindowState
+    ) -> String? {
+        guard state.keyboardController.isEnabled,
+              !state.keyboardController.isCaptureActive
+        else { return nil }
+        if !state.keyboardRuntimeCapabilityReady {
+            return "Keyboard Capture unavailable: device keyboard not ready"
+        }
+        switch keyboardEventTap.authorizationStatus {
+        case .authorized where keyboardEventTapFaulted:
+            return "Keyboard Capture unavailable: Event Tap disabled"
+        case .authorized:
+            return nil
+        case .denied:
+            return "Keyboard Capture unavailable: Input Monitoring denied"
+        case .notDetermined:
+            return "Keyboard Capture unavailable: Input Monitoring required"
+        case .restricted:
+            return "Keyboard Capture unavailable: Input Monitoring restricted"
+        }
+    }
+
+    @MainActor
     private func applyKeyboardCapturePresentation(
         to state: ProductionGUIHostWindowState
     ) {
         let commandID = "gui.keyboardCapture.toggle"
         let enabled = state.keyboardController.isEnabled
         let active = state.keyboardController.isCaptureActive
+        let unavailableMessage = keyboardCaptureUnavailableMessage(in: state)
         try? state.toolbarModel?.setLocalToggle(
             commandID: commandID,
             selected: enabled
         )
+        if state.statusLabel.stringValue.hasPrefix("Keyboard Capture unavailable:") {
+            setStatus(unavailableMessage, busy: false, in: state)
+        }
         guard let button = state.toolbarButtons[commandID] else { return }
         button.state = enabled ? .on : .off
         if !state.keyboardRuntimeCapabilityReady {
@@ -2648,20 +2676,8 @@ public final class ProductionGUIHostWindowController:
             button.toolTip = "Keyboard Capture active"
         } else if enabled {
             button.contentTintColor = .systemOrange
-            switch keyboardEventTap.authorizationStatus {
-            case .authorized where keyboardEventTapFaulted:
-                button.toolTip = "Keyboard Capture unavailable: Event Tap disabled"
-            case .authorized where !state.keyboardRuntimeCapabilityReady:
-                button.toolTip = "Keyboard Capture unavailable: device keyboard not ready"
-            case .authorized:
-                button.toolTip = "Keyboard Capture enabled: focus the live canvas"
-            case .denied:
-                button.toolTip = "Keyboard Capture unavailable: Input Monitoring denied"
-            case .notDetermined:
-                button.toolTip = "Keyboard Capture unavailable: Input Monitoring required"
-            case .restricted:
-                button.toolTip = "Keyboard Capture unavailable: Input Monitoring restricted"
-            }
+            button.toolTip = unavailableMessage
+                ?? "Keyboard Capture enabled: focus the live canvas"
         } else {
             button.contentTintColor = nil
             button.toolTip = "Keyboard Capture"
@@ -3357,6 +3373,13 @@ public final class ProductionGUIHostWindowController:
         )
         updateToolbarButtons(in: state)
         applyKeyboardCapturePresentation(to: state)
+        if enabled, let unavailable = keyboardCaptureUnavailableMessage(in: state) {
+            setStatus(unavailable, busy: false, in: state)
+        } else if !enabled,
+                  state.statusLabel.stringValue.hasPrefix("Keyboard Capture unavailable:")
+        {
+            setStatus(nil, busy: false, in: state)
+        }
         if enabled {
             DispatchQueue.main.async { [weak self, weak state] in
                 guard let self,

@@ -3790,11 +3790,28 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
             window: window,
             identifier: identifier
         )
+        let sourceControls = try XCTUnwrap(descendant(
+            in: try XCTUnwrap(window.contentView),
+            identifier: ProductionGUIHostViewIdentifier.sourceControls
+        ))
+        let sourceControlsStack = try XCTUnwrap(
+            sourceControls.subviews.first { $0 is NSStackView } as? NSStackView
+        )
+        let statusLabel = try XCTUnwrap(
+            sourceControlsStack.arrangedSubviews.first {
+                $0 is NSTextField
+                    && $0.identifier != ProductionGUIHostViewIdentifier.sourceSummary
+            } as? NSTextField
+        )
         button.performClick(nil)
         XCTAssertEqual(button.state, .on)
         XCTAssertEqual(button.contentTintColor, .systemOrange)
         XCTAssertEqual(
             button.toolTip,
+            "Keyboard Capture unavailable: Input Monitoring required"
+        )
+        XCTAssertEqual(
+            statusLabel.stringValue,
             "Keyboard Capture unavailable: Input Monitoring required"
         )
         XCTAssertFalse(eventTap.isCaptureActive)
@@ -3807,6 +3824,8 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         try await waitUntil {
             button.toolTip ==
                 "Keyboard Capture unavailable: Input Monitoring restricted"
+                && statusLabel.stringValue ==
+                "Keyboard Capture unavailable: Input Monitoring restricted"
         }
         eventTap.setAuthorizationStatus(.denied)
         NotificationCenter.default.post(
@@ -3815,6 +3834,8 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         )
         try await waitUntil {
             button.toolTip ==
+                "Keyboard Capture unavailable: Input Monitoring denied"
+                && statusLabel.stringValue ==
                 "Keyboard Capture unavailable: Input Monitoring denied"
         }
         eventTap.setAuthorizationStatus(.authorized)
@@ -3825,6 +3846,7 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         try await waitUntil { eventTap.isCaptureActive }
         XCTAssertEqual(button.contentTintColor, .controlAccentColor)
         XCTAssertEqual(button.toolTip, "Keyboard Capture active")
+        XCTAssertEqual(statusLabel.stringValue, "")
 
         XCTAssertFalse(controller.windowShouldClose(window))
         await fulfillment(of: [closed], timeout: 3)
