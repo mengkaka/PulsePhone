@@ -85,7 +85,7 @@
 | `OBS-059` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `resolved` | `7722389`；真实副本、替换与跨安装 peer 验证通过 |
 | `OBS-060` | Live Preview Audio 将无关聚合输入当成手机音源，失败后仍显示选中 | Medium | `resolved` | `98904ef` 限定同源采集；0.2.6 (1) 隔离包普通 iPhone 与 Duo 双机听音验收通过 |
 | `OBS-061` | 非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位 | High | `resolved` | `d6d2232`/`e7c7955`；`iPad8,1` 四方向画图与 `rotate` 确认通过，集成分支 `make build` 与 `make check` 通过 |
-| `OBS-062` | Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势 | Medium | `open` | `iPad8,1` Procreate 撤销按钮（`x=0.025`）A/B 实证；需先修订 PRD/TRD 边缘判定合同 |
+| `OBS-062` | Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势 | Medium | `investigating` | PRD/TRD 06 合同更新与画面内边缘意图消歧已实现；单测与 GUIHost 组装回归通过，待批次 `make check` 与真机双边验收 |
 | `OBS-063` | 单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180° | Medium | `investigating` | TRD 06 §27.1.4 更新与空闲低频幂等几何复核已实现；单测与 `iPad8,1` 180° 双向翻转自动收敛实测通过，待批次 `make check` 收尾 |
 | `OBS-064` | `CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热 | Medium | `investigating` | 发送前预检重开、发送后失效清理与冷启动几何刷新已实现；Go/Swift 定向回归与 `iPad8,1` 冷启动 CLI 实测通过，待批次 `make check` 收尾 |
 
@@ -1800,12 +1800,12 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-062：Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势
 
-- 2026-12-26，`open`，Medium，PRD §8.4/§26、TRD 06 §26.2、`Fixtures/product-actions/pointer-interaction/cases.v1.json`。
+- 2026-12-26，`investigating`，Medium，PRD §8.4/§9.4、TRD 06 §26.2、`Fixtures/product-actions/pointer-interaction/cases.v1.json`。
 - 实测现象：在 `iPad8,1`（`1668×2388`）Procreate 竖屏中，左侧工具栏宽 `0~83 px`（`0%~4.98%`），撤销按钮（`↩`）中心位于 `x=42 px (2.52%)`、`y=1678 px (70.3%)`。在 Live 窗口（`600×949 pt` 时距左边缘 `15.1 pt`，默认 `375×537 pt` 时仅 `9.4 pt`）点击撤销按钮无任何响应（日志 `11:17:24~11:17:26` 四次点击均正常送达无报错），而在 iPad 屏幕直接点击立即生效。
-- 实测根因与 A/B 证据：`PointerInteractionController.edgeSnapPoints = 18.0` 在 `mouseDown` 阶段即把距任意边缘 `<= 18 pt` 的点强制吸附到 `0/1` 并分类为 `edge = .left/.right/.top/.bottom`，导致 `GoHelpers/internal/coredevice/backend.go` 放弃 Universal HID 改发 `IndigoDigitizerEvent` 系统边缘手势。同机 A/B 对照（画布暗像素基线 `273`）：`PulsePhone tap --x 0.025 --y 0.703`（撤销中心，Universal HID）与 `--x 0.04 --y 0.703` 均立即撤销（`273 -> 0`），`--x 0.025 --y 0.740` 立即重做（`0 -> 273`）；而模拟吸附后的 `--x 0 --y 0.703` 无任何效果（`273 -> 273`）。
-- 影响范围：iPhone 与 iPad 上所有紧贴屏幕四边（尤其窄窗口左右边）的按钮与工具栏控件。
-- 关闭条件：先更新 PRD/TRD 与 `Fixtures/product-actions/pointer-interaction/cases.v1.json` 边缘判定合同（区分原地点击与向内边缘拖拽，或收窄画内吸附区并保留外侧 slop）；实现与回归覆盖贴边点击和四向系统边缘手势；在真机 Procreate 撤销按钮及系统边缘手势（如底部 Home/Switcher、顶部控制中心）双边验收通过。
-- 唯一下一动作：与 owner 确认新的边缘手势判定策略（如“画内点击不劫持为边缘手势，仅向内拖拽或极窄/画外起手才走 Indigo edge”）后先提交 PRD/TRD 变更。
+- 实测根因与 A/B 证据：`PointerInteractionController.edgeSnapPoints = 18.0` 在 `mouseDown` 阶段即把距任意边缘 `<= 18 pt` 的点强制吸附到 `0/1` 并分类为 `edge = .left/.right/.top/.bottom`，导致 `GoHelpers/internal/coredevice/backend.go` 放弃 Universal HID 改发 `IndigoDigitizerEvent` 系统边缘手势；同时 `move`/`end` 也重复执行了 18 pt 吸附。同机 A/B 对照（画布暗像素基线 `273`）：`PulsePhone tap --x 0.025 --y 0.703` 与 `--x 0.04 --y 0.703` 均立即撤销（`273 -> 0`），`--x 0.025 --y 0.740` 立即重做（`0 -> 273`）；而模拟吸附后的 `--x 0 --y 0.703` 无任何效果（`273 -> 273`）。
+- 修复与局部验证：合同 `8b83a21`（PRD §9.4、TRD 06 §26.2），实现画面内 `<= 18 pt` 边缘区的有界意图消歧（`PointerInteractionController.beginGesture/moveGesture/endGesture/commitPendingNormalTouch` + `ProductionGUIHost` 140 ms 长按提交）：画外 `<= 28 pt` slop 仍立即触发系统边缘手势；画面内距四边 `> 18 pt` 保持零延迟普通触控；画面内 `<= 18 pt` 仅在向内拖拽 `>= 6 pt` 且内向占优时提交 Indigo 边缘手势并吸附 `begin` 至 `0/1`，原地点击、沿边/向外拖拽 `>= 6 pt` 或长按 `>= 140 ms` 均按原始未吸附坐标提交 Universal HID 普通触控；`move`/`end` 不再做边缘吸附。`PointerInteractionTests` 与 `ProductionGUIHostAssemblyTests`（含 `testLivePointerDisambiguatesEdgeTapFromInwardEdgeSwipe`）全部通过。
+- 关闭条件：集成分支完整 `make build && make check` 通过，并在真机 Live 窗口确认 Procreate 撤销按钮点击与系统边缘手势（如底部上滑回桌面/多任务）双边通过。
+- 唯一下一动作：合入 `OBS-062` 至集成分支并运行完整 `make build && make check`，随后启动开发包 Live 窗口完成真机双边验收。
 
 ## OBS-063：单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180°
 

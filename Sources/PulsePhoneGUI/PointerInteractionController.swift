@@ -62,6 +62,8 @@ public enum PointerInteractionControllerError: Error, Equatable, Sendable {
 public struct PointerInteractionController: Sendable {
     public static let edgeSlopPoints = 28.0
     public static let edgeSnapPoints = 18.0
+    public static let edgeGestureDragThresholdPoints = 6.0
+    public static let edgeTapHoldCommitMilliseconds: UInt64 = 140
 
     private struct ActiveInteraction: Sendable {
         var geometry: GeometryAssertionDTO
@@ -70,42 +72,101 @@ public struct PointerInteractionController: Sendable {
         var nextSequence: UInt64
     }
 
+    private struct PendingEdgeCandidate: Sendable {
+        var geometry: GeometryAssertionDTO
+        let startPoint: PointerViewPoint
+        let startRect: PointerVisibleImageRect
+        let candidateEdges: [PointerEdgeClassification]
+    }
+
     private var active: ActiveInteraction?
+    private var pendingEdge: PendingEdgeCandidate?
 
     public init() {}
 
-    public var isActive: Bool { active != nil }
+    public var isActive: Bool { active != nil || pendingEdge != nil }
+    public var hasPendingEdgeDisambiguation: Bool { pendingEdge != nil }
 
     public mutating func begin(
         at point: PointerViewPoint,
         visibleImageRect: PointerVisibleImageRect,
         geometry: DisplayGeometryDTO
     ) throws -> PointerInteractionFrame {
-        guard active == nil else {
+        guard active == nil, pendingEdge == nil else {
             throw PointerInteractionControllerError.alreadyActive
         }
         let projection = try project(
             point,
             in: visibleImageRect,
-            requiresInitialHit: true
+            requiresInitialHit: true,
+            allowEdgeSnap: true
         )
+        return activate(
+            geometry: GeometryAssertionDTO(
+                expectedConnectionEpoch: geometry.connectionEpoch,
+                expectedGeometryRevision: geometry.geometryRevision
+            ),
+            point: projection.point,
+            edge: projection.edge
+        )
+    }
+
+    public mutating func beginGesture(
+        at point: PointerViewPoint,
+        visibleImageRect: PointerVisibleImageRect,
+        geometry: DisplayGeometryDTO
+    ) throws -> [PointerInteractionFrame] {
+        guard active == nil, pendingEdge == nil else {
+            throw PointerInteractionControllerError.alreadyActive
+        }
+        try validate(point: point, rect: visibleImageRect, requiresInitialHit: true)
         let assertion = GeometryAssertionDTO(
             expectedConnectionEpoch: geometry.connectionEpoch,
             expectedGeometryRevision: geometry.geometryRevision
         )
-        active = ActiveInteraction(
+        let outsideRect = point.x < visibleImageRect.x
+            || point.x > visibleImageRect.x + visibleImageRect.width
+            || point.y < visibleImageRect.y
+            || point.y > visibleImageRect.y + visibleImageRect.height
+        if outsideRect {
+            let projection = try project(
+                point,
+                in: visibleImageRect,
+                requiresInitialHit: false,
+                allowEdgeSnap: true
+            )
+            return [activate(
+                geometry: assertion,
+                point: projection.point,
+                edge: projection.edge
+            )]
+        }
+
+        let candidateEdges = candidateEdgesWithinSnapZone(
+            point: point,
+            in: visibleImageRect
+        )
+        if candidateEdges.isEmpty {
+            let projection = try project(
+                point,
+                in: visibleImageRect,
+                requiresInitialHit: false,
+                allowEdgeSnap: false
+            )
+            return [activate(
+                geometry: assertion,
+                point: projection.point,
+                edge: .none
+            )]
+        }
+
+        pendingEdge = PendingEdgeCandidate(
             geometry: assertion,
-            lastEdge: projection.edge,
-            lastPoint: projection.point,
-            nextSequence: 1
+            startPoint: point,
+            startRect: visibleImageRect,
+            candidateEdges: candidateEdges
         )
-        return PointerInteractionFrame(
-            edge: projection.edge,
-            expectedGeometry: assertion,
-            kind: .begin,
-            point: projection.point,
-            sequence: 0
-        )
+        return []
     }
 
     public mutating func move(
@@ -120,6 +181,72 @@ public struct PointerInteractionController: Sendable {
         )
     }
 
+    public mutating func moveGesture(
+        to point: PointerViewPoint,
+        visibleImageRect: PointerVisibleImageRect
+    ) throws -> [PointerInteractionFrame] {
+        if active != nil {
+            return [try makeActiveFrame(
+                kind: .move,
+                point: point,
+                visibleImageRect: visibleImageRect,
+                endsInteraction: false
+            )]
+        }
+        guard let pending = pendingEdge else {
+            throw PointerInteractionControllerError.notActive
+        }
+        try validate(point: point, rect: visibleImageRect, requiresInitialHit: false)
+        let dx = point.x - pending.startPoint.x
+        let dy = point.y - pending.startPoint.y
+        if let matchedEdge = matchedInwardEdge(
+            candidates: pending.candidateEdges,
+            dx: dx,
+            dy: dy
+        ) {
+            pendingEdge = nil
+            let snappedBegin = try projectSnapped(
+                pending.startPoint,
+                in: pending.startRect,
+                edge: matchedEdge
+            )
+            let beginFrame = activate(
+                geometry: pending.geometry,
+                point: snappedBegin,
+                edge: matchedEdge
+            )
+            let moveFrame = try makeActiveFrame(
+                kind: .move,
+                point: point,
+                visibleImageRect: visibleImageRect,
+                endsInteraction: false
+            )
+            return [beginFrame, moveFrame]
+        }
+        if hypot(dx, dy) >= Self.edgeGestureDragThresholdPoints {
+            pendingEdge = nil
+            let unsnappedBegin = try project(
+                pending.startPoint,
+                in: pending.startRect,
+                requiresInitialHit: false,
+                allowEdgeSnap: false
+            )
+            let beginFrame = activate(
+                geometry: pending.geometry,
+                point: unsnappedBegin.point,
+                edge: .none
+            )
+            let moveFrame = try makeActiveFrame(
+                kind: .move,
+                point: point,
+                visibleImageRect: visibleImageRect,
+                endsInteraction: false
+            )
+            return [beginFrame, moveFrame]
+        }
+        return []
+    }
+
     public mutating func end(
         at point: PointerViewPoint,
         visibleImageRect: PointerVisibleImageRect
@@ -132,7 +259,63 @@ public struct PointerInteractionController: Sendable {
         )
     }
 
+    public mutating func endGesture(
+        at point: PointerViewPoint,
+        visibleImageRect: PointerVisibleImageRect
+    ) throws -> [PointerInteractionFrame] {
+        if active != nil {
+            return [try makeActiveFrame(
+                kind: .end,
+                point: point,
+                visibleImageRect: visibleImageRect,
+                endsInteraction: true
+            )]
+        }
+        guard let pending = pendingEdge else {
+            throw PointerInteractionControllerError.notActive
+        }
+        try validate(point: point, rect: visibleImageRect, requiresInitialHit: false)
+        pendingEdge = nil
+        let unsnappedBegin = try project(
+            pending.startPoint,
+            in: pending.startRect,
+            requiresInitialHit: false,
+            allowEdgeSnap: false
+        )
+        let beginFrame = activate(
+            geometry: pending.geometry,
+            point: unsnappedBegin.point,
+            edge: .none
+        )
+        let endFrame = try makeActiveFrame(
+            kind: .end,
+            point: point,
+            visibleImageRect: visibleImageRect,
+            endsInteraction: true
+        )
+        return [beginFrame, endFrame]
+    }
+
+    public mutating func commitPendingNormalTouch() throws
+        -> PointerInteractionFrame?
+    {
+        guard let pending = pendingEdge else { return nil }
+        pendingEdge = nil
+        let unsnappedBegin = try project(
+            pending.startPoint,
+            in: pending.startRect,
+            requiresInitialHit: false,
+            allowEdgeSnap: false
+        )
+        return activate(
+            geometry: pending.geometry,
+            point: unsnappedBegin.point,
+            edge: .none
+        )
+    }
+
     public mutating func cancel() throws -> PointerInteractionFrame {
+        pendingEdge = nil
         guard let current = active else {
             throw PointerInteractionControllerError.notActive
         }
@@ -153,6 +336,15 @@ public struct PointerInteractionController: Sendable {
     public mutating func geometryDidChange(
         to geometry: DisplayGeometryDTO
     ) throws -> PointerInteractionFrame? {
+        if let pending = pendingEdge {
+            do {
+                try pending.geometry.validate(geometry)
+                return nil
+            } catch is GeometryDTOValidationError {
+                pendingEdge = nil
+                return nil
+            }
+        }
         guard let current = active else { return nil }
         do {
             try current.geometry.validate(geometry)
@@ -172,18 +364,45 @@ public struct PointerInteractionController: Sendable {
               previous.orientation == accepted.orientation,
               accepted.geometryRevision >= previous.geometryRevision
         else { return false }
-        guard var current = active else { return true }
         let previousAssertion = GeometryAssertionDTO(
             expectedConnectionEpoch: previous.connectionEpoch,
             expectedGeometryRevision: previous.geometryRevision
         )
-        guard current.geometry == previousAssertion else { return false }
-        current.geometry = GeometryAssertionDTO(
+        let acceptedAssertion = GeometryAssertionDTO(
             expectedConnectionEpoch: accepted.connectionEpoch,
             expectedGeometryRevision: accepted.geometryRevision
         )
+        if var pending = pendingEdge {
+            guard pending.geometry == previousAssertion else { return false }
+            pending.geometry = acceptedAssertion
+            pendingEdge = pending
+            return true
+        }
+        guard var current = active else { return true }
+        guard current.geometry == previousAssertion else { return false }
+        current.geometry = acceptedAssertion
         active = current
         return true
+    }
+
+    private mutating func activate(
+        geometry: GeometryAssertionDTO,
+        point: NormalizedPointV1,
+        edge: PointerEdgeClassification
+    ) -> PointerInteractionFrame {
+        active = ActiveInteraction(
+            geometry: geometry,
+            lastEdge: edge,
+            lastPoint: point,
+            nextSequence: 1
+        )
+        return PointerInteractionFrame(
+            edge: edge,
+            expectedGeometry: geometry,
+            kind: .begin,
+            point: point,
+            sequence: 0
+        )
     }
 
     private mutating func makeActiveFrame(
@@ -198,7 +417,8 @@ public struct PointerInteractionController: Sendable {
         let projection = try project(
             point,
             in: visibleImageRect,
-            requiresInitialHit: false
+            requiresInitialHit: false,
+            allowEdgeSnap: false
         )
         let sequence = current.nextSequence
         guard sequence < UInt64.max else {
@@ -217,11 +437,11 @@ public struct PointerInteractionController: Sendable {
         )
     }
 
-    private func project(
-        _ point: PointerViewPoint,
-        in rect: PointerVisibleImageRect,
+    private func validate(
+        point: PointerViewPoint,
+        rect: PointerVisibleImageRect,
         requiresInitialHit: Bool
-    ) throws -> (point: NormalizedPointV1, edge: PointerEdgeClassification) {
+    ) throws {
         guard point.x.isFinite, point.y.isFinite else {
             throw PointerInteractionControllerError.invalidPoint
         }
@@ -241,30 +461,119 @@ public struct PointerInteractionController: Sendable {
                 throw PointerInteractionControllerError.outsideInteractionRegion
             }
         }
+    }
+
+    private func candidateEdgesWithinSnapZone(
+        point: PointerViewPoint,
+        in rect: PointerVisibleImageRect
+    ) -> [PointerEdgeClassification] {
+        let distances: [(PointerEdgeClassification, Double)] = [
+            (.left, point.x - rect.x),
+            (.right, rect.x + rect.width - point.x),
+            (.top, point.y - rect.y),
+            (.bottom, rect.y + rect.height - point.y),
+        ]
+        return distances
+            .filter { $0.1 <= Self.edgeSnapPoints }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
+    }
+
+    private func matchedInwardEdge(
+        candidates: [PointerEdgeClassification],
+        dx: Double,
+        dy: Double
+    ) -> PointerEdgeClassification? {
+        var best: (edge: PointerEdgeClassification, inward: Double)?
+        for edge in candidates {
+            let inward: Double
+            let parallel: Double
+            switch edge {
+            case .left:
+                inward = dx
+                parallel = abs(dy)
+            case .right:
+                inward = -dx
+                parallel = abs(dy)
+            case .top:
+                inward = dy
+                parallel = abs(dx)
+            case .bottom:
+                inward = -dy
+                parallel = abs(dx)
+            case .none:
+                continue
+            }
+            guard inward >= Self.edgeGestureDragThresholdPoints,
+                  inward >= parallel
+            else { continue }
+            if best == nil || inward > best!.inward {
+                best = (edge, inward)
+            }
+        }
+        return best?.edge
+    }
+
+    private func projectSnapped(
+        _ point: PointerViewPoint,
+        in rect: PointerVisibleImageRect,
+        edge: PointerEdgeClassification
+    ) throws -> NormalizedPointV1 {
+        var clampedX = min(max(point.x, rect.x), rect.x + rect.width)
+        var clampedY = min(max(point.y, rect.y), rect.y + rect.height)
+        switch edge {
+        case .left: clampedX = rect.x
+        case .right: clampedX = rect.x + rect.width
+        case .top: clampedY = rect.y
+        case .bottom: clampedY = rect.y + rect.height
+        case .none: break
+        }
+        return try normalize(clampedX: clampedX, clampedY: clampedY, in: rect)
+    }
+
+    private func project(
+        _ point: PointerViewPoint,
+        in rect: PointerVisibleImageRect,
+        requiresInitialHit: Bool,
+        allowEdgeSnap: Bool
+    ) throws -> (point: NormalizedPointV1, edge: PointerEdgeClassification) {
+        try validate(point: point, rect: rect, requiresInitialHit: requiresInitialHit)
 
         var clampedX = min(max(point.x, rect.x), rect.x + rect.width)
         var clampedY = min(max(point.y, rect.y), rect.y + rect.height)
-        let candidates: [(PointerEdgeClassification, Double)] = [
-            (.left, clampedX - rect.x),
-            (.right, rect.x + rect.width - clampedX),
-            (.top, clampedY - rect.y),
-            (.bottom, rect.y + rect.height - clampedY),
-        ]
-        let closest = candidates.min { $0.1 < $1.1 }
         let edge: PointerEdgeClassification
-        if let closest, closest.1 <= Self.edgeSnapPoints {
-            edge = closest.0
-            switch edge {
-            case .left: clampedX = rect.x
-            case .right: clampedX = rect.x + rect.width
-            case .top: clampedY = rect.y
-            case .bottom: clampedY = rect.y + rect.height
-            case .none: break
+        if allowEdgeSnap {
+            let candidates: [(PointerEdgeClassification, Double)] = [
+                (.left, clampedX - rect.x),
+                (.right, rect.x + rect.width - clampedX),
+                (.top, clampedY - rect.y),
+                (.bottom, rect.y + rect.height - clampedY),
+            ]
+            let closest = candidates.min { $0.1 < $1.1 }
+            if let closest, closest.1 <= Self.edgeSnapPoints {
+                edge = closest.0
+                switch edge {
+                case .left: clampedX = rect.x
+                case .right: clampedX = rect.x + rect.width
+                case .top: clampedY = rect.y
+                case .bottom: clampedY = rect.y + rect.height
+                case .none: break
+                }
+            } else {
+                edge = .none
             }
         } else {
             edge = .none
         }
 
+        return (try normalize(clampedX: clampedX, clampedY: clampedY, in: rect), edge)
+    }
+
+    private func normalize(
+        clampedX: Double,
+        clampedY: Double,
+        in rect: PointerVisibleImageRect
+    ) throws -> NormalizedPointV1 {
         let x = try canonicalUnit((clampedX - rect.x) / rect.width)
         let y = try canonicalUnit((clampedY - rect.y) / rect.height)
         let normalized = try ArgumentNormalizer.normalize(
@@ -274,7 +583,7 @@ public struct PointerInteractionController: Sendable {
         guard case .point(let value)? = normalized.values["point"] else {
             throw PointerInteractionControllerError.invalidPoint
         }
-        return (value, edge)
+        return value
     }
 
     private func canonicalUnit(_ value: Double) throws -> String {

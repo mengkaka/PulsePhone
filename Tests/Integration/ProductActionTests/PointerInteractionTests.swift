@@ -59,6 +59,145 @@ final class PointerInteractionTests: XCTestCase {
         }
     }
 
+    func testInCanvasEdgeTapPreservesExactPointAndNormalTouch() throws {
+        // Reproduces Procreate Undo button at x=2.5% (9.4 pt in 375 pt window, <= 18 pt).
+        let rect = PointerVisibleImageRect(x: 0, y: 0, width: 375, height: 537)
+        var controller = PointerInteractionController()
+        let beginFrames = try controller.beginGesture(
+            at: PointerViewPoint(x: 9.375, y: 377.511),
+            visibleImageRect: rect,
+            geometry: geometry()
+        )
+        XCTAssertTrue(beginFrames.isEmpty)
+        XCTAssertTrue(controller.isActive)
+        XCTAssertTrue(controller.hasPendingEdgeDisambiguation)
+
+        let endFrames = try controller.endGesture(
+            at: PointerViewPoint(x: 9.375, y: 377.511),
+            visibleImageRect: rect
+        )
+        XCTAssertEqual(endFrames.count, 2)
+        XCTAssertEqual(endFrames[0].kind, .begin)
+        XCTAssertEqual(endFrames[0].sequence, 0)
+        XCTAssertEqual(endFrames[0].edge, .none)
+        XCTAssertEqual(endFrames[0].point.x, "0.025")
+        XCTAssertEqual(endFrames[1].kind, .end)
+        XCTAssertEqual(endFrames[1].sequence, 1)
+        XCTAssertEqual(endFrames[1].edge, .none)
+        XCTAssertEqual(endFrames[1].point.x, "0.025")
+        XCTAssertFalse(controller.isActive)
+    }
+
+    func testInCanvasEdgeParallelDragStaysNormalTouchWithoutSnapping() throws {
+        // Reproduces Procreate vertical Brush Size slider along left sidebar.
+        let rect = PointerVisibleImageRect(x: 0, y: 0, width: 375, height: 537)
+        var controller = PointerInteractionController()
+        XCTAssertTrue(try controller.beginGesture(
+            at: PointerViewPoint(x: 9.375, y: 240),
+            visibleImageRect: rect,
+            geometry: geometry()
+        ).isEmpty)
+
+        // Small jitter below 6 pt stays pending.
+        XCTAssertTrue(try controller.moveGesture(
+            to: PointerViewPoint(x: 11, y: 237),
+            visibleImageRect: rect
+        ).isEmpty)
+
+        // Parallel vertical drag >= 6 pt commits as normal touch with unsnapped x=0.025.
+        let moveFrames = try controller.moveGesture(
+            to: PointerViewPoint(x: 9.375, y: 230),
+            visibleImageRect: rect
+        )
+        XCTAssertEqual(moveFrames.count, 2)
+        XCTAssertEqual(moveFrames[0].kind, .begin)
+        XCTAssertEqual(moveFrames[0].edge, .none)
+        XCTAssertEqual(moveFrames[0].point.x, "0.025")
+        XCTAssertEqual(moveFrames[1].kind, .move)
+        XCTAssertEqual(moveFrames[1].edge, .none)
+        XCTAssertEqual(moveFrames[1].point.x, "0.025")
+    }
+
+    func testInCanvasEdgeInwardSwipeCommitsSystemEdgeGestureAndOuterSlopImmediate() throws {
+        let rect = PointerVisibleImageRect(x: 0, y: 0, width: 375, height: 537)
+
+        // Bottom edge swipe UP (Home / App Switcher) from 10 pt inside bottom edge.
+        var bottom = PointerInteractionController()
+        XCTAssertTrue(try bottom.beginGesture(
+            at: PointerViewPoint(x: 187.5, y: 527),
+            visibleImageRect: rect,
+            geometry: geometry()
+        ).isEmpty)
+        let bottomFrames = try bottom.moveGesture(
+            to: PointerViewPoint(x: 187.5, y: 519),
+            visibleImageRect: rect
+        )
+        XCTAssertEqual(bottomFrames.count, 2)
+        XCTAssertEqual(bottomFrames[0].kind, .begin)
+        XCTAssertEqual(bottomFrames[0].edge, .bottom)
+        XCTAssertEqual(bottomFrames[0].point.x, "0.5")
+        XCTAssertEqual(bottomFrames[0].point.y, "1")
+        XCTAssertEqual(bottomFrames[1].kind, .move)
+        XCTAssertEqual(bottomFrames[1].edge, .none)
+
+        // Corner (left=8, top=10) dragging straight DOWN commits top edge (Notification Center).
+        var topCorner = PointerInteractionController()
+        XCTAssertTrue(try topCorner.beginGesture(
+            at: PointerViewPoint(x: 8, y: 10),
+            visibleImageRect: rect,
+            geometry: geometry()
+        ).isEmpty)
+        let topFrames = try topCorner.moveGesture(
+            to: PointerViewPoint(x: 8, y: 20),
+            visibleImageRect: rect
+        )
+        XCTAssertEqual(topFrames.count, 2)
+        XCTAssertEqual(topFrames[0].edge, .top)
+        XCTAssertEqual(topFrames[0].point.y, "0")
+
+        // Outer slop (outside visibleImageRect) still commits immediately on begin.
+        var outer = PointerInteractionController()
+        let outerFrames = try outer.beginGesture(
+            at: PointerViewPoint(x: -5, y: 268.5),
+            visibleImageRect: rect,
+            geometry: geometry()
+        )
+        XCTAssertEqual(outerFrames.count, 1)
+        XCTAssertEqual(outerFrames[0].edge, .left)
+        XCTAssertEqual(outerFrames[0].point.x, "0")
+
+        // Hold commit flushes pending in-canvas press as normal touch at exact point.
+        var hold = PointerInteractionController()
+        XCTAssertTrue(try hold.beginGesture(
+            at: PointerViewPoint(x: 9.375, y: 268.5),
+            visibleImageRect: rect,
+            geometry: geometry()
+        ).isEmpty)
+        let committed = try XCTUnwrap(try hold.commitPendingNormalTouch())
+        XCTAssertEqual(committed.kind, .begin)
+        XCTAssertEqual(committed.edge, .none)
+        XCTAssertEqual(committed.point.x, "0.025")
+        XCTAssertFalse(hold.hasPendingEdgeDisambiguation)
+    }
+
+    func testActiveMoveNearEdgeClampsWithoutSnapping() throws {
+        let rect = PointerVisibleImageRect(x: 0, y: 0, width: 100, height: 100)
+        var controller = PointerInteractionController()
+        let beginFrames = try controller.beginGesture(
+            at: PointerViewPoint(x: 50, y: 50),
+            visibleImageRect: rect,
+            geometry: geometry()
+        )
+        XCTAssertEqual(beginFrames.count, 1)
+        let nearLeftMove = try controller.moveGesture(
+            to: PointerViewPoint(x: 5, y: 50),
+            visibleImageRect: rect
+        )
+        XCTAssertEqual(nearLeftMove.count, 1)
+        XCTAssertEqual(nearLeftMove[0].edge, .none)
+        XCTAssertEqual(nearLeftMove[0].point.x, "0.05")
+    }
+
     func testOpeningRetainsBeginLatestMoveEndAndClosesAfterAck() throws {
         let transport = RecordingPointerTransport()
         var backend = try makeBackend(transport: transport)

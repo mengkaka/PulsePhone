@@ -762,6 +762,51 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
     }
 
     @MainActor
+    func testLivePointerDisambiguatesEdgeTapFromInwardEdgeSwipe() async throws {
+        let harness = try await makePointerHarness(
+            targetID: "OBS062-EDGE-DISAMBIGUATION"
+        )
+        let rect = harness.interaction.visibleImageRect()
+
+        // 1. Tap near left edge (inside <= 18 pt zone, like Procreate Undo):
+        // must NOT open stream on mouseDown, and on mouseUp commits edge=none with exact x.
+        let tapPoint = PointerViewPoint(x: rect.x + 8, y: rect.y + rect.height * 0.7)
+        XCTAssertTrue(harness.interaction.pointerBegan?(tapPoint, rect) == true)
+        XCTAssertTrue(harness.session.recordedPointerFrames.isEmpty)
+        XCTAssertTrue(harness.interaction.pointerEnded?(tapPoint, rect) == true)
+        try await waitUntil {
+            harness.session.events.contains("pointer.close.1")
+        }
+        XCTAssertEqual(harness.session.recordedPointerFrames.count, 2)
+        XCTAssertEqual(harness.session.recordedPointerFrames[0].edge, "none")
+        XCTAssertEqual(harness.session.recordedPointerFrames[0].kind, "begin")
+        XCTAssertNotEqual(harness.session.recordedPointerFrames[0].x, "0")
+        XCTAssertEqual(harness.session.recordedPointerFrames[1].kind, "end")
+
+        // 2. Bottom edge inward swipe UP (Home / App Switcher):
+        // starts inside <= 18 pt from bottom, drags upward >= 6 pt -> edge=bottom, y=1.
+        let swipeStart = PointerViewPoint(
+            x: rect.x + rect.width * 0.5,
+            y: rect.y + rect.height - 10
+        )
+        let swipeMove = PointerViewPoint(
+            x: rect.x + rect.width * 0.5,
+            y: rect.y + rect.height - 20
+        )
+        XCTAssertTrue(harness.interaction.pointerBegan?(swipeStart, rect) == true)
+        XCTAssertTrue(harness.interaction.pointerMoved?(swipeMove, rect) == true)
+        XCTAssertTrue(harness.interaction.pointerEnded?(swipeMove, rect) == true)
+        try await waitUntil {
+            harness.session.events.filter { $0.hasPrefix("pointer.close.") }.count == 2
+        }
+        let swipeBegin = harness.session.recordedPointerFrames[2]
+        XCTAssertEqual(swipeBegin.kind, "begin")
+        XCTAssertEqual(swipeBegin.edge, "bottom")
+        XCTAssertEqual(swipeBegin.y, "1")
+        try await closePointerHarness(harness)
+    }
+
+    @MainActor
     func testSameSizeHalfTurnRejectsQueuedInputWithoutReplaying() async throws {
         let reversed = try DisplayGeometryDTO(
             connectionEpoch: 7, geometryRevision: 2, logicalHeight: 100,
@@ -4098,6 +4143,12 @@ private final class MockGUIHostRuntimeSession:
     private var pointerCloseGate: DispatchSemaphore?
     private var pointerOpenGate: DispatchSemaphore?
     private var recordedEvents = [String]()
+    private var recordedPointerFramePayloads = [(
+        kind: String,
+        edge: String,
+        x: String,
+        y: String
+    )]()
     private var recordedSubmissions = [(
         commandID: String,
         arguments: [String: String]
@@ -4146,6 +4197,10 @@ private final class MockGUIHostRuntimeSession:
 
     var events: [String] {
         lock.withLock { recordedEvents }
+    }
+
+    var recordedPointerFrames: [(kind: String, edge: String, x: String, y: String)] {
+        lock.withLock { recordedPointerFramePayloads }
     }
 
     var submissions: [(commandID: String, arguments: [String: String])] {
@@ -4550,6 +4605,12 @@ private final class MockGUIHostRuntimeSession:
                     recordedEvents.append("pointer.geometry.\(revision)")
                 }
                 recordedEvents.append("pointer.frame.\(sequence).\(frameKind)")
+                recordedPointerFramePayloads.append((
+                    kind: frameKind,
+                    edge: payload["edge"]?.stringValue ?? "",
+                    x: payload["x"]?.stringValue ?? "",
+                    y: payload["y"]?.stringValue ?? ""
+                ))
             } else {
                 let usageCount = payload["usages"]?.arrayValue?.count ?? -1
                 recordedEvents.append("keyboard.frame.\(sequence).\(usageCount)")

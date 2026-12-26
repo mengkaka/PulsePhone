@@ -1777,23 +1777,29 @@ public final class ProductionGUIHostWindowController:
             return false
         }
         do {
-            let frame = try state.pointerController.begin(
+            let frames = try state.pointerController.beginGesture(
                 at: point,
                 visibleImageRect: visibleRect,
                 geometry: geometry
             )
             let interactionID = CanonicalUUID(value: UUID())
             state.pointerGestureInProgress = true
-            state.pointerInteractionQueue.append(ProductionQueuedPointerInteraction(
+            if frames.isEmpty {
+                state.pointerPendingInteractionID = interactionID
+                state.pointerPendingStartedAtNanoseconds = acceptedAt
+                schedulePendingEdgeDisambiguationHold(
+                    interactionID: interactionID,
+                    windowID: identifier,
+                    in: state
+                )
+                return true
+            }
+            enqueueCommittedPointerGesture(
+                frames: frames,
                 interactionID: interactionID,
                 startedAtNanoseconds: acceptedAt,
-                pendingFrames: [(frame, frame.sequence)]
-            ))
-            Self.pointerLatencyLogger.notice(
-                "stage=p0 interactionID=\(interactionID.canonicalString, privacy: .public) acceptedMonotonicNs=\(acceptedAt, privacy: .public)"
+                in: state
             )
-            showOptimisticPointer(frame, interactionID: interactionID, in: state)
-            drivePointerQueue(in: state)
             return true
         } catch {
             recordPointerFailure(
@@ -1816,11 +1822,30 @@ public final class ProductionGUIHostWindowController:
         }
         guard !state.shapePending, state.pointerGestureInProgress else { return false }
         do {
-            let frame = try state.pointerController.move(
+            let frames = try state.pointerController.moveGesture(
                 to: point,
                 visibleImageRect: visibleRect
             )
-            appendPointerFrame(frame, in: state)
+            if frames.isEmpty {
+                return true
+            }
+            if frames.first?.kind == .begin {
+                let interactionID = state.pointerPendingInteractionID
+                    ?? CanonicalUUID(value: UUID())
+                let startedAt = state.pointerPendingStartedAtNanoseconds
+                    ?? SystemMonotonicClock().now().nanoseconds
+                clearPendingEdgeDisambiguation(in: state)
+                enqueueCommittedPointerGesture(
+                    frames: frames,
+                    interactionID: interactionID,
+                    startedAtNanoseconds: startedAt,
+                    in: state
+                )
+                return true
+            }
+            for frame in frames {
+                appendPointerFrame(frame, in: state)
+            }
             return true
         } catch {
             recordPointerFailure(
@@ -1843,11 +1868,28 @@ public final class ProductionGUIHostWindowController:
         }
         guard !state.shapePending, state.pointerGestureInProgress else { return false }
         do {
-            let frame = try state.pointerController.end(
+            let pendingID = state.pointerPendingInteractionID
+            let pendingStartedAt = state.pointerPendingStartedAtNanoseconds
+            clearPendingEdgeDisambiguation(in: state)
+            let frames = try state.pointerController.endGesture(
                 at: point,
                 visibleImageRect: visibleRect
             )
-            appendPointerFrame(frame, in: state)
+            if frames.first?.kind == .begin {
+                let interactionID = pendingID ?? CanonicalUUID(value: UUID())
+                let startedAt = pendingStartedAt
+                    ?? SystemMonotonicClock().now().nanoseconds
+                enqueueCommittedPointerGesture(
+                    frames: frames,
+                    interactionID: interactionID,
+                    startedAtNanoseconds: startedAt,
+                    in: state
+                )
+            } else {
+                for frame in frames {
+                    appendPointerFrame(frame, in: state)
+                }
+            }
             state.pointerGestureInProgress = false
             state.pointerController = PointerInteractionController()
             return true
@@ -1859,6 +1901,93 @@ public final class ProductionGUIHostWindowController:
             )
             return false
         }
+    }
+
+    @MainActor
+    private func enqueueCommittedPointerGesture(
+        frames: [PointerInteractionFrame],
+        interactionID: CanonicalUUID,
+        startedAtNanoseconds: UInt64,
+        in state: ProductionGUIHostWindowState
+    ) {
+        guard !frames.isEmpty else { return }
+        state.pointerInteractionQueue.append(ProductionQueuedPointerInteraction(
+            interactionID: interactionID,
+            startedAtNanoseconds: startedAtNanoseconds,
+            pendingFrames: frames.map { ($0, $0.sequence) }
+        ))
+        Self.pointerLatencyLogger.notice(
+            "stage=p0 interactionID=\(interactionID.canonicalString, privacy: .public) acceptedMonotonicNs=\(startedAtNanoseconds, privacy: .public)"
+        )
+        if let last = frames.last {
+            showOptimisticPointer(last, interactionID: interactionID, in: state)
+        }
+        drivePointerQueue(in: state)
+    }
+
+    @MainActor
+    private func schedulePendingEdgeDisambiguationHold(
+        interactionID: CanonicalUUID,
+        windowID: String,
+        in state: ProductionGUIHostWindowState
+    ) {
+        state.pointerEdgeDisambiguationWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.commitPendingEdgeDisambiguationHold(
+                    interactionID: interactionID,
+                    windowID: windowID
+                )
+            }
+        }
+        state.pointerEdgeDisambiguationWorkItem = workItem
+        let delay = DispatchTimeInterval.milliseconds(
+            Int(PointerInteractionController.edgeTapHoldCommitMilliseconds)
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    @MainActor
+    private func commitPendingEdgeDisambiguationHold(
+        interactionID: CanonicalUUID,
+        windowID: String
+    ) {
+        guard let state = windows[windowID],
+              state.closeLifecycle.acceptsWork,
+              state.pointerGestureInProgress,
+              state.pointerPendingInteractionID == interactionID,
+              !state.shapePending
+        else { return }
+        let startedAt = state.pointerPendingStartedAtNanoseconds
+            ?? SystemMonotonicClock().now().nanoseconds
+        clearPendingEdgeDisambiguation(in: state)
+        do {
+            guard let beginFrame = try state.pointerController
+                .commitPendingNormalTouch()
+            else { return }
+            enqueueCommittedPointerGesture(
+                frames: [beginFrame],
+                interactionID: interactionID,
+                startedAtNanoseconds: startedAt,
+                in: state
+            )
+        } catch {
+            recordPointerFailure(
+                .init(stage: .admission, code: "invalidFrameOrder"),
+                in: state,
+                reset: true
+            )
+        }
+    }
+
+    @MainActor
+    private func clearPendingEdgeDisambiguation(
+        in state: ProductionGUIHostWindowState
+    ) {
+        state.pointerEdgeDisambiguationWorkItem?.cancel()
+        state.pointerEdgeDisambiguationWorkItem = nil
+        state.pointerPendingInteractionID = nil
+        state.pointerPendingStartedAtNanoseconds = nil
     }
 
     @MainActor
@@ -2271,6 +2400,7 @@ public final class ProductionGUIHostWindowController:
 
     @MainActor
     private func resetPointerInteractions(in state: ProductionGUIHostWindowState) {
+        clearPendingEdgeDisambiguation(in: state)
         state.pointerInteractionQueue.removeAll()
         state.pointerStreamClosing = false
         state.pointerStreamOpening = false
@@ -2283,6 +2413,7 @@ public final class ProductionGUIHostWindowController:
         _ frame: PointerInteractionFrame,
         in state: ProductionGUIHostWindowState
     ) {
+        clearPendingEdgeDisambiguation(in: state)
         appendPointerFrame(frame, in: state)
         state.pointerGestureInProgress = false
         state.pointerController = PointerInteractionController()
@@ -4538,6 +4669,7 @@ public final class ProductionGUIHostWindowController:
             if let stream = state.pointerStream {
                 // Drop unsent interactions, but retain the active stream until its
                 // normal cancellation/cleanup (including failure recovery) completes.
+                clearPendingEdgeDisambiguation(in: state)
                 state.pointerInteractionQueue = Array(state.pointerInteractionQueue.prefix(1))
                 state.pointerGestureInProgress = false
                 state.pointerController = PointerInteractionController()
@@ -6341,6 +6473,9 @@ private final class ProductionGUIHostWindowState {
     var observationOverlay = InputObservationOverlay()
     var ownerCoordinator = LiveOwnerCoordinator()
     var pointerController = PointerInteractionController()
+    var pointerEdgeDisambiguationWorkItem: DispatchWorkItem?
+    var pointerPendingInteractionID: CanonicalUUID?
+    var pointerPendingStartedAtNanoseconds: UInt64?
     var pointerGestureInProgress = false
     var pointerInteractionQueue = [ProductionQueuedPointerInteraction]()
     var pointerStream: ProductionRuntimeLiveStream?
