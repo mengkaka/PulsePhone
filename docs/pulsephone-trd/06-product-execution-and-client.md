@@ -460,19 +460,20 @@ capture activation全部匹配时收敛。
 
 ```text
 mouseDown inside visibleImageRect or 28 pt edge slop
-  -> clamp
-  -> 18 pt edge snap/classification
-  -> open Stream
-  -> seq=0 begin
+  -> outside visibleImageRect (<= 28 pt slop): immediate edge snap/classification -> open Stream -> seq=0 begin
+  -> inside visibleImageRect (> 18 pt from all edges): immediate edge=none -> open Stream -> seq=0 begin
+  -> inside visibleImageRect (<= 18 pt from edge): deferred edge disambiguation
+       - inward drag >= 6 pt (inward >= |parallel|): commit edge snap + seq=0 begin + seq=1 move (Indigo)
+       - mouseUp, parallel/outward drag >= 6 pt, or 140 ms stationary hold: commit exact unsnapped edge=none (Universal HID)
 
 mouseDragged
-  -> latest-wins move
+  -> clamp to visibleImageRect (no edge snap) -> latest-wins move
 
 mouseUp
-  -> ordered end
+  -> clamp to visibleImageRect (no edge snap) -> ordered end
 
 owner/window/geometry/watchdog loss
-  -> touch.cancel + cleanup
+  -> cancel pending disambiguation or touch.cancel + cleanup
 ```
 
 每个自然gesture仍是独立逻辑StreamSession，opening buffer、claims、identity、ordered frame、latest-wins move、watchdog和terminal合同不变。稳定live会话中的Stream admission必须复用current post-capture Helper generation、generation-scoped Universal/Indigo service和上述权威geometry snapshot；不得把Helper/tunnel重建、input-service初始化或无条件display query放在每次mouseDown后的首触关键路径。
