@@ -88,6 +88,8 @@
 | `OBS-062` | Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势 | Medium | `resolved` | `8b83a21`/`39d0d6e`/`6940f60`/`fa6bd8a`；`iPad8,1` 贴边撤销/滑条与系统边缘手势双边真机验收及 `make check` 通过 |
 | `OBS-063` | 单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180° | Medium | `resolved` | `7842b41`/`da52890`；`iPad8,1` 180° 双向翻转自动收敛与集成分支 `39d0d6e` `make build && make check` 通过 |
 | `OBS-064` | `CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热 | Medium | `resolved` | `828d6e7`；`iPad8,1` 冷启动 CLI `rotate`、Go/Swift 断连回归与集成分支 `39d0d6e` `make build && make check` 通过 |
+| `OBS-065` | `text cursor --move left/right/up/down` 漏映射 HID 键名，0 步空跑却返回成功 | High | `resolved` | `51c342d`；补齐四方向 `cursorMoves` 键名与空步数守卫，Go 全十向单测与 `iPad8,1` 真机左右移/选区删除通过 |
+| `OBS-066` | `Keyboard Capture` 权限被拒或能力未就绪时仅改 tooltip，无窗口状态栏反馈 | Low | `resolved` | `8218a2b`；点击受阻时在状态栏同步提示并随授权恢复自动清除，GUIHost 状态单测通过 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1815,3 +1817,15 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 2026-12-26，`resolved`，Medium，TRD 05、TRD 06 §26/§27.1（`device.rotate`）。
 - 根因：1）`GoHelpers/internal/coredevice/backend.go` 的 `ensureReady` 在 generation 启动时预打开 `com.apple.coredevice.devicecontrol` 并永久缓存在 `backend.services["orientation"]`，`backend.rotate()` 调用失败时既未做发送前 `preflight()` 检查，也未像 `appControl`（`OBS-040`）那样失效重开服务，导致空闲断连后的死连接永久污染整代 Helper；2）`ProductionRuntimeServer.swift` 的 `planCommandForExecution` 未为 `device.rotate` 在 `displayGeometryUnavailable` 时刷新几何，导致冷启动 CLI `rotate` 失败。
 - 修复与验证：实现 `828d6e7`：`GoHelpers/internal/coredevice/tunnel.go` 为 `requestAndReceiveWithDeadline` 增加连接 `preflight` 并用 `invocationError.attempted` 区分发前/发后失败；`backend.go` 新增 `orientationService`/`invalidateOrientationService`，发前断连自动重开一次，发后失败或异常回执不重放但清理失效缓存供下次恢复；`ProductionRuntimeServer.planCommandForExecution` 为 `device.rotate` 在 `displayGeometryUnavailable` 时自动刷新几何且不给已缓存热路径增加查询。`go test -race ./internal/coredevice -count=1`、Swift 定向回归与开发包（`95d6a956181a…`）在 `iPad8,1` 冷启动无预热 CLI 实测 `rotate right/left`（`portraitUpsideDown ↔ landscapeLeft`，`visibleOrientationConfirmed=true`，137 ms / 136 ms）均通过；批次集成分支 `39d0d6e` 完整 `make build && make check` 通过（`build/observations/obs062-064/check.log` SHA-256 `03906ecce1cc0678f35d76cf09c30335646790ef98f73351ce370e8bf4342f37`）。
+
+## OBS-065：`text cursor --move left/right/up/down` 漏映射 HID 键名，0 步空跑却返回成功
+
+- 2026-12-26，`resolved`，High，PRD §8.5、TRD 06（`text.cursor`），在 `DV-020` `iPad8,1` 实机矩阵中发现（影响全部 iOS/iPadOS 17+ 设备）。
+- 根因：`GoHelpers/internal/coredevice/input.go` 中 `cursorMoves` 将 `"left": {}`、`"right": {}`、`"up": {}`、`"down": {}` 的 `key` 留为空字符串 `""`；`repeatedChord` 查找空键名返回 `nil`，而 `buildKeyboardMacro` 的 `text.cursor` 分支未校验 `len(steps) != count`，导致 `executeKeyboardMacro` 零步空跑却返回 `ok: true`（`cursorMoveDispatched`）。
+- 修复与验证：实现 `51c342d`：为 `cursorMoves` 四基础方向补齐 `key: "left"/"right"/"up"/"down"`，并在 `buildKeyboardMacro` 增加 `len(steps) != count` 守卫；新增 `TestKeyboardMacroTextCursorAllMovesEmitValidHIDUsages` 覆盖全部 10 种移动（含 `select=false/true` 及真实 HID `0x50` 报表验证）。开发包 `89b3f941…` 在 `iPad8,1` 实机聚焦搜索框验证 `ABCDEF789` → `left x3` + `backspace x2` → `ABCD|789`，再 `right x2 --select` + `backspace` → `ABCD9`（前后截图归档于 `build/observations/dv020-ipad-step3/`）。
+
+## OBS-066：`Keyboard Capture` 权限被拒或能力未就绪时仅改 tooltip，无窗口状态栏反馈
+
+- 2026-12-26，`resolved`，Low，PRD §9、TRD 06（`gui.keyboardCapture.toggle`），在 `DV-020` `iPad8,1` 人工验收中发现。
+- 根因：`ProductionGUIHost.applyKeyboardCapturePresentation` 在 Input Monitoring 未授权/被拒/受限、Event Tap 失效或设备键盘能力未就绪时仅修改按钮 `toolTip`，未更新底部 `statusLabel`；当按钮折入 `...` More 菜单或未悬停时，用户点击后看不到任何提示。
+- 修复与验证：实现 `8218a2b`：新增 `keyboardCaptureUnavailableMessage(in:)`，在用户开启 `Keyboard Capture` 且受阻时通过 `setStatus` 明确提示受阻原因，并随权限状态变化实时更新、激活成功或关闭时自动清除（不覆盖其他状态文案）；扩充 `testProductionKeyboardCaptureProjectsInputMonitoringStates` 验证 `required`/`restricted`/`denied`/`authorized` 状态栏投影通过。开发包 ad-hoc 签名不持有正式 Input Monitoring TCC 身份，正式签名包的真机物理键盘转发留待正式候选包验收复核。

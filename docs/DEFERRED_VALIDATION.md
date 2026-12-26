@@ -60,7 +60,7 @@ deferred -> ready -> verifying
 | `DV-017` | Go helper 迁移的能力与外部分发闭环 | Python-to-Go P0/P1 package closure | `deferred` | 提供受控签名IPA/profile、legacy/modern设备、personalized资产/TSS窗口、实体reconnect与外部分发环境 |
 | `DV-018` | 0.2.4全局生产包在iOS18.7.8的前台覆盖安装与Lock补验 | Exact candidate device acceptance | `deferred` | 00008101-000928EC3E38001E重新出现在USB列表且可运行ENV Probe |
 | `DV-019` | 高位ECID设备在正式包上的`device prepare` | Extended device validation | `deferred` | 提供一台`UniqueChipID`高位（无符号值不小于2^63）的iOS 17+ USB设备 |
-| `DV-020` | iPad目标兼容矩阵：`devices`、显式`--udid`与全部Product Action | Target compatibility / device class extension | `deferred` | 提供一台可解锁并通过USB连接的iPad，并记录exact model/productType与iPadOS build |
+| `DV-020` | iPad目标兼容矩阵：`iPadOS 14–16` legacy route、其余 iPad 机型与正式签名候选包复验 | Target compatibility / device class extension | `deferred` | `iPad8,1`（iPadOS `26.7.3`）modern route 开发包矩阵已闭环；剩余范围需提供 iPadOS 14–16 iPad 或正式签名发布候选包 |
 | `DV-021` | Duo 折叠外屏与切屏后 Live 边缘手势 | Extended device validation | `verified` | 2026-12-24，用户确认同一 Live 内展开、折叠、再展开及普通触控均通过 |
 
 ## 4. 暂缓项
@@ -300,12 +300,20 @@ Default Product Delivery的上一阶段实施台账已经封存。本文所有�
 
 ### DV-020 iPad目标兼容矩阵
 
-- 状态：`deferred`；执行事实：`notTested`，不是通过，也不是已复现的失败。来源：PRD 6.3与TRD 01 §3.1/§7.2把iPad纳入`targetCompatibleDeviceClasses = [iPhone, iPad]`；没有任何iPad型号或iPadOS build被验证过，iPad上的每个Product Action都是`notTested`。
-- 合同引用：PRD 6.3、6.6、7.3；TRD 01 §3.1、§7.2、§7.4；`deviceListResult.v1` result schema与`target.v1` details schema。
-- 当前精确范围：在一台USB iPad上用exact candidate依次执行`PulsePhone devices --json`（iPad以`deviceClass: "iPad"`列出，没有`supported`字段）、只有iPad连接时省略`--udid`的`device info --json`（必须返回`noDeviceConnected`，不得静默选中iPad）、`device info --udid <iPad> --json`，再按Command Matrix逐项执行全部Product Action并记录每项结果；同时覆盖iOS 14～16 legacy route与iOS 17+ modern route，以及screenshot、launch等依赖DDI能力的typed error边界。
-- 已有但不替代的证据：源码级回归（`AvailabilityTests`、`DeviceTargetSelectionTests`、`LocalDeviceQueryTests`）只证明compatibility evaluator接受iPad、默认选择不选iPad、显式`--udid`可以绑定iPad；它们不构成任何iPad上的command evidence。
-- 已知边界：performance evidence schema固定`deviceClass`为`iPhone`，iPad live session的性能证据当前不可表达；`ReleaseCandidateInput.configuration.v1.json`与全部released capability继续只声明`iPhone`。
-- 恢复条件/步骤：提供一台可解锁的USB iPad，记录exact model/productType与iPadOS build，核对`version`与exact candidate后执行上述矩阵，保存envelope、source与hash。每项Product Action按结果记录为`verified`，失败则保存可信证据、创建或关联OBS并改为`convertedToIssue`。验证通过前，README、PRD和任何发布声明不得写成“支持iPad”。
+- 状态：`deferred`（`iPad8,1` / iPadOS `26.7.3` modern route 核心矩阵已于 2026-12-26 在开发包上实测通过，剩余未覆盖场景继续保持 `deferred`）。
+- 合同引用：PRD §6.3、§7.3；TRD 01 §3.1、§7.2；`deviceListResult.v1` 与 `target.v1`。
+- 已完成精确范围（2026-12-26，`iPad8,1` / iPad Pro 11-inch / iPadOS `26.7.3` build `23H131`，开发包 `49227fe` → `646b700`，证据位于 `build/observations/dv020-ipad-step{1,2,3,4}/`）：
+  - 发现与默认目标：`devices --json`（`deviceClass: "iPad"`、无 `supported` 字段）、仅连 iPad 时省略 `--udid` 默认选中（`device info`、`status`、`screenshot`、`stop`）及 `iPhone` 优先于 `iPad` 自动化单测均通过；
+  - 能力准备与应用管理：`device prepare`（5 项 CoreDevice 能力全部 `available`）、`developer-image list & check`、`apps`（87 项）、`launch`（系统 App 备忘录含 `--env`）、签名测试包 `DV020Dummy`（`com.mkx.pulsephone.dv020dummy`）的 `.app`/`.ipa` 正向 `install` + `apps` + `uninstall` 闭环，以及非法 IPA / 不存在 bundle 的负向拒绝均通过；
+  - 画面、元素、触控与方向：横/竖屏 `screenshot`（含 Live 共存与工具栏截图）、`element snapshot`、Live 投屏与四方向触控/边缘手势消歧/180° 翻转同步（`OBS-061`～`OBS-064`）、CLI `tap`/`drag`/`swipe`/`rotate`、USB 物理拔插重连、Live 音频预览（48 kHz 2ch Int16 interleaved，播放态实测 Mac 正常出声）均通过；
+  - 按键与文本：`button home`/`app-switcher`/`lock`/`volume-up`/`volume-down`/`mute`、`Software Keyboard` 切换、连续 `type --text`（ASCII + 中文无粘贴弹窗）、`text key`、`text cursor`（含修复 `OBS-065` 后的 `left`/`right`/`--select` 实机复验）、`text input-source next`、`text clear`、`diagnostics start/stop`、`trace start/stop`、`logs prune/clear` 与空闲 `stop` 清理均通过；
+  - 暴露的 6 项问题（`OBS-061`～`OBS-066`）已全部修复并关闭。
+- 剩余未验证边界（`notTested`，继续保留本条为 `deferred`）：
+  1. `iPadOS 14–16` legacy route（缺少旧系统 iPad 设备）；
+  2. 其他未测 iPad 型号 / 屏幕方向规格；
+  3. 正式签名公证发布候选包上的 iPad 复验（含正式 Developer ID 身份下的 `Keyboard Capture` Input Monitoring 物理键盘转发，因 ad-hoc 开发包不共享正式 TCC 授权）；
+  4. `performance evidence schema` 与 `ReleaseCandidateInput.configuration.v1.json` 仍固定为 `iPhone`（暂不影响默认交付，仅在启用高保障性能矩阵时扩展）。
+- 恢复条件/步骤：打正式签发/公证发布候选包时在 `iPad8,1` 补跑正式包冒烟与 `Keyboard Capture` 复验；获取 iPadOS 14–16 或其他机型 iPad 时补跑 legacy/多机型矩阵，按结果更新精确验证范围，失败则建 OBS。
 
 ### DV-021 Duo 折叠外屏与切屏后 Live 边缘手势
 
