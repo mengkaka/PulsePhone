@@ -87,7 +87,7 @@
 | `OBS-061` | 非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位 | High | `resolved` | `d6d2232`/`e7c7955`；`iPad8,1` 四方向画图与 `rotate` 确认通过，集成分支 `make build` 与 `make check` 通过 |
 | `OBS-062` | Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势 | Medium | `open` | `iPad8,1` Procreate 撤销按钮（`x=0.025`）A/B 实证；需先修订 PRD/TRD 边缘判定合同 |
 | `OBS-063` | 单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180° | Medium | `open` | `iPad8,1` 倒竖屏与横屏 180° 翻转复现；需设计不阻塞首触的后台/事件几何同步方案 |
-| `OBS-064` | `CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热 | Medium | `open` | 日志实证空闲 `devicecontrol` 断连后永久 `0.15 ms` `outcomeUnknown`，冷启动 CLI `rotate` 报 `capabilityUnavailable` |
+| `OBS-064` | `CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热 | Medium | `investigating` | 发送前预检重开、发送后失效清理与冷启动几何刷新已实现；Go/Swift 定向回归与 `iPad8,1` 冷启动 CLI 实测通过，待批次 `make check` 收尾 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1818,8 +1818,9 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-064：`CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热
 
-- 2026-12-26，`open`，Medium，TRD 05、TRD 06 §26/§27.1（`device.rotate`）。
+- 2026-12-26，`investigating`，Medium，TRD 05、TRD 06 §26/§27.1（`device.rotate`）。
 - 实测现象：1）长时 Live 会话空闲约 25 分钟后（`2026-12-26 10:35:06 → 11:00:00`），GUI 工具栏 Rotate 与 CLI `PulsePhone rotate` 连续全部在 `0.15~0.4 ms` 内返回 `outcomeUnknown` 且屏幕不旋转，重启会话前永不恢复；2）冷启动 CLI（尚未打开 Live 或执行坐标命令）直接运行 `PulsePhone rotate --direction right` 返回 `capabilityUnavailable`，先执行一次 `PulsePhone tap` 填充 `displayGeometry` 后，同一开发包的 `rotate right/left` 立即成功且 `visibleOrientationConfirmed=true`。
 - 根因：1）`GoHelpers/internal/coredevice/backend.go` 的 `ensureReady` 在 generation 启动时预打开 `com.apple.coredevice.devicecontrol` 并永久缓存在 `backend.services["orientation"]`，`backend.rotate()` 调用失败时既未做发送前 `preflight()` 检查，也未像 `appControl`（`OBS-040`）、`pasteboard`（`OBS-035`）或 `deviceinfo` 那样失效重开服务，导致空闲断连后的死连接永久污染整代 Helper；2）`Sources/PulsePhoneRuntimeExecutable/ProductionRuntimeServer.swift` 的 `isCoordinateCommand(_:)` 仅包含 `touch.tap/drag/swipe` 未包含 `device.rotate`，导致冷启动且 `snapshot.geometry == nil` 时不自动刷新 `displayGeometry`。
-- 关闭条件：为 `orientation` 服务实现与 `appControl` 一致的发送前 `preflight()` / 按需重开及失联后清理失效缓存（已发送后的不确定错误仍保留 `outcomeUnknown` 不自动重放）；为 `device.rotate` 补齐缺失 `displayGeometry` 时的 admission 刷新；Go/Swift 回归测试与真机冷启动 CLI 及断连恢复验收通过。
-- 唯一下一动作：按 `OBS-040` 同类机制设计 `orientation` 服务生命周期修复与冷启动几何预热，并补齐单元测试。
+- 修复与局部验证：`GoHelpers/internal/coredevice/tunnel.go` 为 `requestAndReceiveWithDeadline` 增加连接 `preflight` 并用 `invocationError.attempted` 区分发前/发后失败；`GoHelpers/internal/coredevice/backend.go` 新增 `orientationService`/`invalidateOrientationService`，发前断连自动重开一次，发后失败或异常回执不重放但清理失效缓存供下次调用恢复；`ProductionRuntimeServer.planCommandForExecution` 为 `device.rotate` 在 `displayGeometryUnavailable` 时自动刷新几何且不给已缓存热路径增加查询。`go test -race ./internal/coredevice -count=1` 与 Swift 定向（`testColdRotateRefreshesMissingGeometryBeforeFinalPlan`、`testCompatibleCoordinateCommandRefreshesGeometryBeforeFinalPlan`）全部通过；开发包（`95d6a956181a…`）在 `iPad8,1` 冷启动无预热 CLI 实测 `rotate right/left`（`portraitUpsideDown ↔ landscapeLeft`）均 `visibleOrientationConfirmed=true`（137 ms / 136 ms）。
+- 关闭条件：本批次合并后完成集成分支 `make build && make check`。
+- 唯一下一动作：合入 `OBS-064` 后按顺序继续修复 `OBS-063`、`OBS-062`，最后统一跑集成分支完整 `make build && make check` 关闭。

@@ -582,18 +582,25 @@ func (service *CoreDeviceService) requestAndReceiveWithDeadline(value map[string
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	if service.closed || service.remote == nil {
-		return nil, errors.New("CoreDevice service is not RemoteXPC")
+		return nil, &invocationError{stage: "beforeSend"}
+	}
+	if err := service.remote.preflight(time.Time{}); err != nil {
+		return nil, &invocationError{stage: "beforeSend", err: err}
 	}
 	if !deadline.IsZero() {
 		if err := service.remote.conn.SetDeadline(deadline); err != nil {
-			return nil, err
+			return nil, &invocationError{stage: "beforeSend", err: err}
 		}
 		defer service.remote.conn.SetDeadline(time.Time{})
 	}
 	if err := service.remote.SendRequest(value, true); err != nil {
-		return nil, err
+		return nil, &invocationError{attempted: true, stage: "sendOrReceive", err: err}
 	}
-	return service.remote.ReceiveResponse(RemoteXPCMaxMessage)
+	response, err := service.remote.ReceiveResponse(RemoteXPCMaxMessage)
+	if err != nil {
+		return nil, &invocationError{attempted: true, stage: "sendOrReceive", err: err}
+	}
+	return response, nil
 }
 
 // RequestAndReceive sends a raw RemoteXPC request and waits for its reply.

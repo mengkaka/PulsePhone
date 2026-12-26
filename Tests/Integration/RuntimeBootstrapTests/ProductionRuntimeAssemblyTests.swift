@@ -5768,24 +5768,100 @@ final class ProductionRuntimeAssemblyTests: XCTestCase {
         }
         XCTAssertEqual(plan.commandID, "touch.tap")
 
-    XCTAssertThrowsError(
-      try ProductionRuntimeOperationBackend
-            .planCommandForExecution(
-                commandID: "touch.tap",
-                rawArguments: ["point": "0.2,0.5"],
-                coordinator: coordinator,
-                snapshot: result.snapshot,
-                refreshCoordinateGeometry: { _ in
-                    throw ProductionRuntimeCommandPlanningError
-                        .geometryUnavailable
-                }
-        )
-    ) {
-                XCTAssertEqual(
-                    $0 as? ProductionRuntimeCommandPlanningError,
-                    .geometryUnavailable
+        XCTAssertThrowsError(
+            try ProductionRuntimeOperationBackend
+                .planCommandForExecution(
+                    commandID: "touch.tap",
+                    rawArguments: ["point": "0.2,0.5"],
+                    coordinator: coordinator,
+                    snapshot: result.snapshot,
+                    refreshCoordinateGeometry: { _ in
+                        throw ProductionRuntimeCommandPlanningError
+                            .geometryUnavailable
+                    }
                 )
-            }
+        ) {
+            XCTAssertEqual(
+                $0 as? ProductionRuntimeCommandPlanningError,
+                .geometryUnavailable
+            )
+        }
+    }
+
+    func testColdRotateRefreshesMissingGeometryBeforeFinalPlan() throws {
+        let target = try CanonicalUDID(
+            canonicalString: "OBS064-ROTATE-GEOMETRY"
+        )
+        let observation = ProductionRuntimeDeviceObservation(
+            rawTransportUDID: target.rawValue,
+            facts: ProductionRuntimeDeviceFacts(
+                buildVersion: "23H131",
+                deviceClass: "iPad",
+                deviceName: "Test iPad",
+                productType: "iPad8,1",
+                productVersion: "26.7.3",
+                uniqueDeviceID: target.rawValue
+            ),
+            condition: ProductionRuntimeDeviceCondition(
+                connected: true,
+                locked: false,
+                trusted: true
+            )
+        )
+        let coordinator = ProductionRuntimeDeviceCoordinator(
+            canonicalUDID: target,
+            catalog: try ExecutionProfileCatalog.load(repositoryRoot: repositoryRoot()),
+            discovery: { observation }
+        )
+        let unprepared = try coordinator.commandAdmissionSnapshot()
+        let initial = try coordinator.markPreparationReady(
+            groupID: "prep.coredevice.v2",
+            connectionEpoch: unprepared.connectionEpoch
+        )
+        XCTAssertNil(initial.geometry)
+
+        var coldQueries = 0
+        let coldResult = try ProductionRuntimeOperationBackend
+            .planCommandForExecution(
+                commandID: "device.rotate",
+                rawArguments: ["direction": "right"],
+                coordinator: coordinator,
+                snapshot: initial,
+                refreshCoordinateGeometry: { current in
+                    coldQueries += 1
+                    return try coordinator.synchronizeGeometry(
+                        connectionEpoch: current.connectionEpoch,
+                        logicalWidth: 1_668,
+                        logicalHeight: 2_388,
+                        orientation: .portrait
+                    )
+                }
+            )
+        XCTAssertEqual(coldQueries, 1)
+        XCTAssertEqual(coldResult.snapshot.geometry?.orientation, .portrait)
+        guard case .planned(let coldPlan) = coldResult.planning else {
+            return XCTFail("expected cold rotate to plan after geometry refresh")
+        }
+        XCTAssertEqual(coldPlan.commandID, "device.rotate")
+
+        // When geometry is already cached, rotate must not issue an extra pre-plan query.
+        var warmQueries = 0
+        let warmResult = try ProductionRuntimeOperationBackend
+            .planCommandForExecution(
+                commandID: "device.rotate",
+                rawArguments: ["direction": "left"],
+                coordinator: coordinator,
+                snapshot: coldResult.snapshot,
+                refreshCoordinateGeometry: { current in
+                    warmQueries += 1
+                    return current
+                }
+            )
+        XCTAssertEqual(warmQueries, 0)
+        guard case .planned(let warmPlan) = warmResult.planning else {
+            return XCTFail("expected warm rotate to stay planned")
+        }
+        XCTAssertEqual(warmPlan.commandID, "device.rotate")
     }
 
     func testProductionDeviceCoordinatorPlansHybridScreenshotChildRoute() throws {

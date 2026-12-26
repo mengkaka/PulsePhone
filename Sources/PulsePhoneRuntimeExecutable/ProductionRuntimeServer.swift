@@ -5458,13 +5458,13 @@ public struct ProductionRuntimeOperationBackend: Sendable {
         } catch {
             throw ProductionRuntimeCommandPlanningError.invalidArgument
         }
-        guard isCoordinateCommand(commandID) else {
+        guard isCoordinateCommand(commandID) || commandID == "device.rotate" else {
             return (snapshot, planning)
         }
         let needsGeometryRefresh: Bool
         switch planning {
         case .planned:
-            needsGeometryRefresh = true
+            needsGeometryRefresh = isCoordinateCommand(commandID)
         case .unknown(let reason):
             needsGeometryRefresh = reason == "displayGeometryUnavailable"
         case .awaitingPreparation, .notRuntimePlannable, .unavailable:

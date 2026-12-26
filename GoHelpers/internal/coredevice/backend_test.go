@@ -269,6 +269,149 @@ func TestBackendRotateMatchesLegacyConfirmationContract(t *testing.T) {
 	}
 }
 
+func TestBackendRotateRecoversFromStaleOrientationService(t *testing.T) {
+	t.Run("reopens channel when preflight detects peer FIN or closed service before send", func(t *testing.T) {
+		staleConn := &tcpConn{eof: true, state: tcpClosed}
+		stale := &CoreDeviceService{remote: NewRemoteXPCConnection(staleConn)}
+		fresh := &CoreDeviceService{}
+		opens := 0
+		sentTo := []*CoreDeviceService{}
+		backend := &Backend{
+			connectionEpoch: 3,
+			tunnel:          &CoreDeviceTunnelLease{},
+			services: map[string]*CoreDeviceService{
+				coreDeviceServiceHID:         {},
+				coreDeviceServiceOrientation: stale,
+			},
+			openOrientationService: func(time.Time) (*CoreDeviceService, error) {
+				opens++
+				return fresh, nil
+			},
+			orientationRequest: func(service *CoreDeviceService, request map[string]any, deadline time.Time) (map[string]any, error) {
+				if service == stale {
+					return service.RequestAndReceiveWithDeadline(request, deadline)
+				}
+				sentTo = append(sentTo, service)
+				return map[string]any{"currentDeviceOrientation": "landscapeRight"}, nil
+			},
+			orientationObserver: func(time.Time) (map[string]any, error) {
+				return map[string]any{"logicalWidth": int64(2388), "logicalHeight": int64(1668), "orientation": "landscapeRight"}, nil
+			},
+			orientationWait: func(time.Duration, time.Time) error { return nil },
+		}
+		result, err := backend.rotate(map[string]any{
+			"connectionEpoch": int64(3), "direction": "right", "geometryRevision": int64(1),
+			"logicalHeight": int64(2388), "logicalWidth": int64(1668), "orientation": "portrait",
+		}, time.Now().Add(time.Second))
+		if err != nil {
+			t.Fatalf("rotate failed: %v", err)
+		}
+		if opens != 1 || len(sentTo) != 1 || sentTo[0] != fresh {
+			t.Fatalf("opens=%d sentTo=%v", opens, sentTo)
+		}
+		if result["orientation"] != "landscapeRight" || result["visibleOrientationConfirmed"] != true {
+			t.Fatalf("unexpected rotate result: %#v", result)
+		}
+		if backend.services[coreDeviceServiceOrientation] != fresh {
+			t.Fatal("fresh orientation service was not cached")
+		}
+	})
+
+	t.Run("invalidates broken channel after send without replay and recovers on next call", func(t *testing.T) {
+		broken := &CoreDeviceService{}
+		fresh := &CoreDeviceService{}
+		opens := 0
+		requests := 0
+		backend := &Backend{
+			connectionEpoch: 3,
+			tunnel:          &CoreDeviceTunnelLease{},
+			services: map[string]*CoreDeviceService{
+				coreDeviceServiceHID:         {},
+				coreDeviceServiceOrientation: broken,
+			},
+			openOrientationService: func(time.Time) (*CoreDeviceService, error) {
+				opens++
+				return fresh, nil
+			},
+			orientationRequest: func(service *CoreDeviceService, _ map[string]any, _ time.Time) (map[string]any, error) {
+				requests++
+				if service == broken {
+					return nil, &invocationError{attempted: true, stage: "sendOrReceive", err: errors.New("EOF")}
+				}
+				return map[string]any{"currentDeviceOrientation": "landscapeRight"}, nil
+			},
+			orientationObserver: func(time.Time) (map[string]any, error) {
+				return map[string]any{"logicalWidth": int64(2388), "logicalHeight": int64(1668), "orientation": "landscapeRight"}, nil
+			},
+			orientationWait: func(time.Duration, time.Time) error { return nil },
+		}
+		payload := map[string]any{
+			"connectionEpoch": int64(3), "direction": "right", "geometryRevision": int64(1),
+			"logicalHeight": int64(2388), "logicalWidth": int64(1668), "orientation": "portrait",
+		}
+		_, err := backend.rotate(payload, time.Now().Add(time.Second))
+		productErr, ok := err.(*ProductError)
+		if !ok || productErr.Code != "outcomeUnknown" || !productErr.Committed || !productErr.OutcomeUnknown || productErr.RetireGeneration {
+			t.Fatalf("first rotate error = %#v", err)
+		}
+		if requests != 1 || opens != 0 {
+			t.Fatalf("first rotate replayed or reopened: requests=%d opens=%d", requests, opens)
+		}
+		if _, cached := backend.services[coreDeviceServiceOrientation]; cached {
+			t.Fatal("broken orientation service stayed in cache")
+		}
+
+		result, err := backend.rotate(payload, time.Now().Add(time.Second))
+		if err != nil {
+			t.Fatalf("second rotate failed: %v", err)
+		}
+		if opens != 1 || requests != 2 || result["orientation"] != "landscapeRight" {
+			t.Fatalf("opens=%d requests=%d result=%#v", opens, requests, result)
+		}
+	})
+
+	t.Run("invalidates channel on malformed orientation response", func(t *testing.T) {
+		broken := &CoreDeviceService{}
+		fresh := &CoreDeviceService{}
+		opens := 0
+		backend := &Backend{
+			connectionEpoch: 3,
+			tunnel:          &CoreDeviceTunnelLease{},
+			services: map[string]*CoreDeviceService{
+				coreDeviceServiceHID:         {},
+				coreDeviceServiceOrientation: broken,
+			},
+			openOrientationService: func(time.Time) (*CoreDeviceService, error) {
+				opens++
+				return fresh, nil
+			},
+			orientationRequest: func(service *CoreDeviceService, _ map[string]any, _ time.Time) (map[string]any, error) {
+				if service == broken {
+					return map[string]any{"currentDeviceOrientation": "faceUp"}, nil
+				}
+				return map[string]any{"currentDeviceOrientation": "landscapeRight"}, nil
+			},
+			orientationObserver: func(time.Time) (map[string]any, error) {
+				return map[string]any{"logicalWidth": int64(2388), "logicalHeight": int64(1668), "orientation": "landscapeRight"}, nil
+			},
+			orientationWait: func(time.Duration, time.Time) error { return nil },
+		}
+		payload := map[string]any{
+			"connectionEpoch": int64(3), "direction": "right", "geometryRevision": int64(1),
+			"logicalHeight": int64(2388), "logicalWidth": int64(1668), "orientation": "portrait",
+		}
+		if _, err := backend.rotate(payload, time.Now().Add(time.Second)); err == nil {
+			t.Fatal("expected outcomeUnknown on malformed orientation response")
+		}
+		if _, cached := backend.services[coreDeviceServiceOrientation]; cached {
+			t.Fatal("malformed orientation service stayed in cache")
+		}
+		if result, err := backend.rotate(payload, time.Now().Add(time.Second)); err != nil || opens != 1 || result["orientation"] != "landscapeRight" {
+			t.Fatalf("recovery rotate failed: opens=%d result=%#v err=%v", opens, result, err)
+		}
+	})
+}
+
 func TestDisplayGeometryProjectionMatchesPythonPrimaryInternalContract(t *testing.T) {
 	result, err := displayGeometryResult(map[string]any{
 		"displays": []any{

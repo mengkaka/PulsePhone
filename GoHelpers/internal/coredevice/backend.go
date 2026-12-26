@@ -197,6 +197,7 @@ type Backend struct {
 	openDisplayGeometryService func(deadline time.Time) (*CoreDeviceService, error)
 	invokeDisplayGeometry      func(*CoreDeviceService, time.Time) (map[string]any, error)
 	sendIndigoDigitizer        func(*CoreDeviceService, uint16, uint16, uint64, uint64, digitizerTarget) error
+	openOrientationService     func(time.Time) (*CoreDeviceService, error)
 	orientationRequest         func(*CoreDeviceService, map[string]any, time.Time) (map[string]any, error)
 	orientationObserver        func(time.Time) (map[string]any, error)
 	orientationWait            func(time.Duration, time.Time) error
@@ -1270,25 +1271,109 @@ func projectDisplay(primary map[string]any) (map[string]any, error) {
 	return map[string]any{"disposition": "acknowledged", "logicalHeight": int64(height), "logicalWidth": int64(width), "orientation": orientation, "resolvedRouteID": "coredevice.displayGeometry.query"}, nil
 }
 
+func (backend *Backend) orientationService(deadline time.Time) (*CoreDeviceService, error) {
+	if err := backend.ensureReady(deadline); err != nil {
+		return nil, err
+	}
+	backend.mu.Lock()
+	if backend.closed {
+		backend.mu.Unlock()
+		return nil, errors.New("backend closed")
+	}
+	if service := backend.services[coreDeviceServiceOrientation]; service != nil {
+		backend.mu.Unlock()
+		return service, nil
+	}
+	identity, tunnel, opener := backend.generationIdentityLocked(), backend.tunnel, backend.openOrientationService
+	name := backend.facetNames[coreDeviceServiceOrientation]
+	backend.mu.Unlock()
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return nil, osErrTimeout{}
+	}
+	var service *CoreDeviceService
+	var err error
+	if opener != nil {
+		service, err = opener(deadline)
+	} else if tunnel != nil && tunnel.RSD != nil && name != "" {
+		service, err = tunnel.RSD.StartService(name, deadline)
+	} else {
+		err = errors.New("CoreDevice orientation service unavailable")
+	}
+	if err != nil {
+		if service != nil {
+			_ = service.Close()
+		}
+		return nil, err
+	}
+	if service == nil {
+		return nil, errors.New("nil orientation service")
+	}
+	backend.mu.Lock()
+	valid := !backend.closed && backend.tunnel == tunnel && backend.generationIdentityLocked() == identity && backend.services[coreDeviceServiceOrientation] == nil && (deadline.IsZero() || time.Now().Before(deadline))
+	if valid && backend.coordinator != nil {
+		valid = backend.coordinator.replaceFacet(identity, coreDeviceServiceOrientation, nil, service)
+	}
+	if valid {
+		backend.services[coreDeviceServiceOrientation] = service
+	}
+	backend.mu.Unlock()
+	if !valid {
+		_ = service.Close()
+		return nil, errors.New("orientation generation retired or deadline expired")
+	}
+	return service, nil
+}
+
+func (backend *Backend) invalidateOrientationService(service *CoreDeviceService) {
+	backend.mu.Lock()
+	if backend.services[coreDeviceServiceOrientation] == service {
+		if backend.coordinator != nil {
+			backend.coordinator.replaceFacet(backend.generationIdentityLocked(), coreDeviceServiceOrientation, service, nil)
+		}
+		delete(backend.services, coreDeviceServiceOrientation)
+	}
+	backend.mu.Unlock()
+	if service != nil {
+		_ = service.Close()
+	}
+}
+
 func (backend *Backend) rotate(payload map[string]any, deadline time.Time) (map[string]any, error) {
 	request, err := parseRotateRequest(payload, backend.connectionEpoch)
 	if err != nil {
 		return nil, &ProductError{Code: "invalidArgument", Stage: "requestValidation"}
 	}
-	service, err := backend.service(coreDeviceServiceOrientation, deadline)
-	if err != nil {
-		return nil, &ProductError{Code: "developerServicesUnavailable", Stage: "orientation"}
-	}
-	response, err := backend.requestOrientation(service, map[string]any{
-		"featureIdentifier": "com.apple.coredevice.feature.remote.devicecontrol.orientation",
-		"messageType":       "OrientationRequest",
-		"payload":           map[string]any{"rotate": map[string]any{"_0": request.direction}},
-	}, shorterDeadline(deadline, time.Now().Add(orientationRequestTimeout)))
-	if err != nil {
-		return nil, &ProductError{Code: "outcomeUnknown", Committed: true, OutcomeUnknown: true, Stage: "orientation"}
+	var service *CoreDeviceService
+	var response map[string]any
+	for attempt := 0; attempt < 2; attempt++ {
+		service, err = backend.orientationService(deadline)
+		if err != nil {
+			return nil, &ProductError{Code: "developerServicesUnavailable", Stage: "orientation", RetireGeneration: backend.sharedTunnelUnavailable()}
+		}
+		response, err = backend.requestOrientation(service, map[string]any{
+			"featureIdentifier": "com.apple.coredevice.feature.remote.devicecontrol.orientation",
+			"messageType":       "OrientationRequest",
+			"payload":           map[string]any{"rotate": map[string]any{"_0": request.direction}},
+		}, shorterDeadline(deadline, time.Now().Add(orientationRequestTimeout)))
+		if err == nil {
+			break
+		}
+		backend.invalidateOrientationService(service)
+		var failure *invocationError
+		if errors.As(err, &failure) && !failure.attempted {
+			if !deadline.IsZero() && !time.Now().Before(deadline) {
+				return nil, &ProductError{Code: "executionTimeout", Stage: "orientation"}
+			}
+			if attempt == 0 {
+				continue
+			}
+			return nil, &ProductError{Code: "developerServicesUnavailable", Stage: "orientation", RetireGeneration: backend.sharedTunnelUnavailable()}
+		}
+		return nil, &ProductError{Code: "outcomeUnknown", Committed: true, OutcomeUnknown: true, Stage: "orientation", RetireGeneration: backend.sharedTunnelUnavailable()}
 	}
 	responseOrientation := stringValue(response["currentDeviceOrientation"])
 	if !validOrientation(responseOrientation) {
+		backend.invalidateOrientationService(service)
 		return nil, &ProductError{Code: "outcomeUnknown", Committed: true, OutcomeUnknown: true, Stage: "orientation"}
 	}
 	started := time.Now()
