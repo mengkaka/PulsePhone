@@ -1340,23 +1340,202 @@ struct ProductionQueuedPointerInteraction: Sendable {
     }
 }
 
+struct ProductionIdleGeometryReconcilePolicy: Equatable, Sendable {
+    let hotInterval: TimeInterval
+    let coolInterval: TimeInterval
+    let hotWindowDuration: TimeInterval
+    let minimumImmediateSpacing: TimeInterval
+
+    static let production = ProductionIdleGeometryReconcilePolicy(
+        hotInterval: 0.35,
+        coolInterval: 2.0,
+        hotWindowDuration: 10.0,
+        minimumImmediateSpacing: 0.35
+    )
+
+    private(set) var pointerInsideCanvas = false
+    private(set) var lastPointerActivityNanoseconds: UInt64?
+    private(set) var lastReconcileAttemptNanoseconds: UInt64?
+
+    enum Action: Equatable, Sendable {
+        case pause
+        case schedule(TimeInterval)
+        case triggerNow
+    }
+
+    init(
+        hotInterval: TimeInterval,
+        coolInterval: TimeInterval,
+        hotWindowDuration: TimeInterval,
+        minimumImmediateSpacing: TimeInterval
+    ) {
+        self.hotInterval = hotInterval
+        self.coolInterval = coolInterval
+        self.hotWindowDuration = hotWindowDuration
+        self.minimumImmediateSpacing = minimumImmediateSpacing
+    }
+
+    func nextScheduledInterval(
+        windowVisible: Bool,
+        appActive: Bool,
+        nowNanoseconds: UInt64
+    ) -> TimeInterval? {
+        guard windowVisible, appActive, hotInterval > 0, coolInterval > 0 else {
+            return nil
+        }
+        return isHot(at: nowNanoseconds) ? hotInterval : coolInterval
+    }
+
+    func isHot(at nowNanoseconds: UInt64) -> Bool {
+        guard pointerInsideCanvas,
+              let lastActivity = lastPointerActivityNanoseconds
+        else { return false }
+        return Self.elapsedSeconds(from: lastActivity, to: nowNanoseconds)
+            < hotWindowDuration
+    }
+
+    func canTriggerImmediate(at nowNanoseconds: UInt64) -> Bool {
+        guard let lastAttempt = lastReconcileAttemptNanoseconds else {
+            return true
+        }
+        return Self.elapsedSeconds(from: lastAttempt, to: nowNanoseconds)
+            >= minimumImmediateSpacing
+    }
+
+    mutating func noteReconcileStarted(at nowNanoseconds: UInt64) {
+        lastReconcileAttemptNanoseconds = nowNanoseconds
+    }
+
+    mutating func notePointerEntered(
+        windowVisible: Bool,
+        appActive: Bool,
+        at nowNanoseconds: UInt64
+    ) -> Action {
+        pointerInsideCanvas = true
+        lastPointerActivityNanoseconds = nowNanoseconds
+        guard windowVisible else { return .pause }
+        if canTriggerImmediate(at: nowNanoseconds) {
+            return .triggerNow
+        }
+        guard appActive else { return .pause }
+        return .schedule(hotInterval)
+    }
+
+    mutating func notePointerMoved(
+        windowVisible: Bool,
+        appActive: Bool,
+        at nowNanoseconds: UInt64
+    ) -> Action {
+        let wasHot = isHot(at: nowNanoseconds)
+        pointerInsideCanvas = true
+        lastPointerActivityNanoseconds = nowNanoseconds
+        guard windowVisible else { return .pause }
+        if !wasHot, canTriggerImmediate(at: nowNanoseconds) {
+            return .triggerNow
+        }
+        guard appActive else { return .pause }
+        return .schedule(hotInterval)
+    }
+
+    mutating func notePointerExited(
+        windowVisible: Bool,
+        appActive: Bool,
+        at nowNanoseconds: UInt64
+    ) -> Action {
+        pointerInsideCanvas = false
+        guard windowVisible, appActive else { return .pause }
+        return .schedule(coolInterval)
+    }
+
+    mutating func notePointerGestureEnded(
+        windowVisible: Bool,
+        appActive: Bool,
+        at nowNanoseconds: UInt64
+    ) -> Action {
+        pointerInsideCanvas = true
+        lastPointerActivityNanoseconds = nowNanoseconds
+        guard windowVisible, appActive else { return .pause }
+        return .schedule(hotInterval)
+    }
+
+    mutating func noteVisibilityOrActivationChanged(
+        windowVisible: Bool,
+        appActive: Bool,
+        becameActiveOrVisible: Bool,
+        at nowNanoseconds: UInt64
+    ) -> Action {
+        guard windowVisible, appActive else { return .pause }
+        if becameActiveOrVisible, canTriggerImmediate(at: nowNanoseconds) {
+            return .triggerNow
+        }
+        return .schedule(isHot(at: nowNanoseconds) ? hotInterval : coolInterval)
+    }
+
+    private static func elapsedSeconds(
+        from start: UInt64,
+        to end: UInt64
+    ) -> TimeInterval {
+        guard end >= start else { return 0 }
+        return TimeInterval(end - start) / 1_000_000_000
+    }
+}
+
 @MainActor
 final class ProductionGUIHostInteractionView: NSView {
     var geometry: DisplayGeometryDTO?
     var pointerBegan: ((PointerViewPoint, PointerVisibleImageRect) -> Bool)?
     var pointerMoved: ((PointerViewPoint, PointerVisibleImageRect) -> Bool)?
     var pointerEnded: ((PointerViewPoint, PointerVisibleImageRect) -> Bool)?
+    var pointerHoverEntered: (() -> Void)?
+    var pointerHoverMoved: (() -> Void)?
+    var pointerHoverExited: (() -> Void)?
     var keyEvent: ((NSEvent, KeyboardCaptureEventKind, Bool) -> Bool)?
     var firstResponderChanged: ((Bool) -> Void)?
 
     private var overlayPoint: NSPoint?
     private var overlayRevision: UInt64 = 0
     private var pointerGestureAccepted = false
+    private var hoverTrackingArea: NSTrackingArea?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     var hasPointerOverlay: Bool { overlayPoint != nil }
     var pointerOverlayPoint: NSPoint? { overlayPoint }
+
+    override func updateTrackingAreas() {
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [
+                .activeAlways,
+                .mouseEnteredAndExited,
+                .mouseMoved,
+                .inVisibleRect,
+            ],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        pointerHoverEntered?()
+        super.mouseEntered(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        pointerHoverMoved?()
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        pointerHoverExited?()
+        super.mouseExited(with: event)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()

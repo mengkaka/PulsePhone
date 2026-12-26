@@ -1808,7 +1808,7 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 - 2026-12-26，`resolved`，Medium，PRD §8.4、TRD 06 §26.1/§26.2/§27.1.4。
 - 根因：1）AVFoundation `CMSampleBuffer` 在 180° 翻转前后宽高完全相同（如 `1200×1718` 或 `1718×1200`），`ProductionVideoSession` 不推进 `formatRevision`，`ProductionGUIHost.applyVideoPresentation()` 不触发 `displayGeometry` 刷新；2）单内建屏设备为保障首触延迟（TRD 06 §26.1），`GoHelpers/internal/coredevice/touch_target.go` 在 `builtInCount == 1` 时走 `mainTouchscreen` 快路径不读取 `getdisplayinfo`，Runtime `StreamOpen` 仅核对缓存的 `currentGeometry`，使过期方向一直保留。
-- 修复与验证：合同 `7842b41`（TRD 06 §27.1.4），实现 `da52890`、`fa6bd8a`：`ProductionGUIHostWindowController` 在 Live 活跃且空闲（无活跃手势、无旋转、无 live resize、视频在线）时按 `0.35 s` 节拍（手势结束时重置，连续操作零打扰）及窗口激活时静默复用同一 `captureActivationID` 复核 actual display geometry；几何未变零 UI 扰动，方向变更时原子采纳新 `geometryRevision` 并同步 model/video binding/interaction view。Swift 定向回归、开发包在 `iPad8,1` 的 180° 双向翻转自动收敛（`geometryRevision 1 → 2 → 3`）及 owner 0.35 s 翻转同步复测均通过；集成分支 `fa6bd8a` 完整 `make build && make check` 通过（`build/observations/obs062-final/check.log` SHA-256 `ad8ded7abc8e87c03566b2e1441ef60a3ffcf7cf19c0564ed8dbbc82c9247c7a`）。
+- 修复与验证：合同 `7842b41`、`a0b2bf0`（TRD 06 §27.1.4），实现 `da52890`、`fa6bd8a` 及后续可见性门控与交互唤醒退避优化：`ProductionGUIHostWindowController` 与 `ProductionIdleGeometryReconcilePolicy` 在窗口最小化、完全遮挡或应用非活跃时暂停后台轮询（0 请求），窗口重新可见/激活以及鼠标通过 `NSTrackingArea (.activeAlways)` 移入（`mouseEntered`）或在退避后重新移动至画布（`mouseMoved`）时节流（≥ 0.35 s）即时复核，前台活跃且 10 s 内有画布内活动保持 0.35 s 热态、移出或静止 ≥ 10 s 自动退避至 2.0 s；几何未变零 UI 扰动，方向变更时原子采纳新 `geometryRevision` 并同步 model/video binding/interaction view。Swift 定向回归（含 `testIdleGeometryReconcilePolicyPausesWhenHiddenOrInactiveAndWakesOnHoverAndBackoff`）、`iPad8,1` 180° 翻转实测及集成分支完整 `make build && make check` 均通过。
 
 ## OBS-064：`CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热
 

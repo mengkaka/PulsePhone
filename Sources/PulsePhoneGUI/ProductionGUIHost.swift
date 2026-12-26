@@ -94,7 +94,8 @@ public final class ProductionGUIHostWindowController:
         qos: .userInitiated
     )
     private let runtimeRetryDelaysNanoseconds: [UInt64]
-    private let idleGeometryReconcileInterval: TimeInterval?
+    private let idleGeometryReconcilePolicyTemplate:
+        ProductionIdleGeometryReconcilePolicy?
     private let runtimeSessionFactory: RuntimeSessionFactory
     private let sourceTargetSnapshotProvider: SourceTargetSnapshotProvider
     private let toolbarRepositoryRoot: URL?
@@ -266,7 +267,7 @@ public final class ProductionGUIHostWindowController:
             2_000_000_000,
             5_000_000_000,
         ]
-        self.idleGeometryReconcileInterval = 0.35
+        self.idleGeometryReconcilePolicyTemplate = .production
         self.toolbarRepositoryRoot = Bundle.main.resourceURL
         self.presentsWindows = true
         self.windowIsKey = nil
@@ -296,7 +297,7 @@ public final class ProductionGUIHostWindowController:
         sourceTargetSnapshotProvider: @escaping SourceTargetSnapshotProvider =
             ProductionGUIHostWindowController.productionSourceTargetSnapshot,
         runtimeRetryDelaysNanoseconds: [UInt64] = [],
-        idleGeometryReconcileInterval: TimeInterval? = nil,
+        idleGeometryReconcilePolicy: ProductionIdleGeometryReconcilePolicy? = nil,
         toolbarRepositoryRoot: URL? = Bundle.main.resourceURL,
         presentsWindows: Bool = false,
         applicationIsActive: (() -> Bool)? = nil,
@@ -316,7 +317,7 @@ public final class ProductionGUIHostWindowController:
         self.screenshotSavePresenter = screenshotSavePresenter
         self.sourceTargetSnapshotProvider = sourceTargetSnapshotProvider
         self.runtimeRetryDelaysNanoseconds = runtimeRetryDelaysNanoseconds
-        self.idleGeometryReconcileInterval = idleGeometryReconcileInterval
+        self.idleGeometryReconcilePolicyTemplate = idleGeometryReconcilePolicy
         self.toolbarRepositoryRoot = toolbarRepositoryRoot
         self.presentsWindows = presentsWindows
         self.windowIsKey = windowIsKey
@@ -349,8 +350,12 @@ public final class ProductionGUIHostWindowController:
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.keyboardEventTapFaulted = false
-                self.windows.values.forEach {
-                    self.reevaluateKeyboardCapture(in: $0)
+                self.windows.values.forEach { state in
+                    self.reevaluateKeyboardCapture(in: state)
+                    self.handleIdleGeometryVisibilityOrActivationChange(
+                        in: state,
+                        becameActiveOrVisible: true
+                    )
                 }
             }
         }
@@ -360,8 +365,12 @@ public final class ProductionGUIHostWindowController:
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.windows.values.forEach {
-                    self.reevaluateKeyboardCapture(in: $0)
+                self.windows.values.forEach { state in
+                    self.reevaluateKeyboardCapture(in: state)
+                    self.handleIdleGeometryVisibilityOrActivationChange(
+                        in: state,
+                        becameActiveOrVisible: false
+                    )
                 }
             }
         }
@@ -785,6 +794,9 @@ public final class ProductionGUIHostWindowController:
             windowID: identifier,
             window: window
         )
+        if let idleGeometryReconcilePolicyTemplate {
+            state.idleGeometryReconcilePolicy = idleGeometryReconcilePolicyTemplate
+        }
         windows[identifier] = state
         window.acceptsInstallDrop = { [weak state] in
             state?.closeLifecycle.acceptsWork == true
@@ -1035,6 +1047,38 @@ public final class ProductionGUIHostWindowController:
         guard let state = state(from: notification) else { return }
         guard state.liveModel.windowDidExitFullscreen() else { return }
         applyWindowReservation(state)
+        handleIdleGeometryVisibilityOrActivationChange(
+            in: state,
+            becameActiveOrVisible: true
+        )
+    }
+
+    @MainActor
+    public func windowDidMiniaturize(_ notification: Notification) {
+        guard let state = state(from: notification) else { return }
+        handleIdleGeometryVisibilityOrActivationChange(
+            in: state,
+            becameActiveOrVisible: false
+        )
+    }
+
+    @MainActor
+    public func windowDidDeminiaturize(_ notification: Notification) {
+        guard let state = state(from: notification) else { return }
+        handleIdleGeometryVisibilityOrActivationChange(
+            in: state,
+            becameActiveOrVisible: true
+        )
+    }
+
+    @MainActor
+    public func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let state = state(from: notification) else { return }
+        let visible = isIdleGeometryWindowVisible(state)
+        handleIdleGeometryVisibilityOrActivationChange(
+            in: state,
+            becameActiveOrVisible: visible
+        )
     }
 
     @MainActor
@@ -1044,7 +1088,10 @@ public final class ProductionGUIHostWindowController:
               let state = windows[identifier]
         else { return }
         reevaluateKeyboardCapture(in: state)
-        triggerImmediateIdleGeometryReconcileIfEligible(in: state)
+        handleIdleGeometryVisibilityOrActivationChange(
+            in: state,
+            becameActiveOrVisible: true
+        )
     }
 
     @MainActor
@@ -1054,6 +1101,10 @@ public final class ProductionGUIHostWindowController:
               let state = windows[identifier]
         else { return }
         reevaluateKeyboardCapture(in: state)
+        handleIdleGeometryVisibilityOrActivationChange(
+            in: state,
+            becameActiveOrVisible: false
+        )
     }
 
     @MainActor
@@ -1697,6 +1748,18 @@ public final class ProductionGUIHostWindowController:
             self?.pointerEnded(in: identifier, point: point, visibleRect: rect)
                 ?? false
         }
+        state.interactionView.pointerHoverEntered = { [weak self] in
+            guard let self, let state = self.windows[identifier] else { return }
+            self.handleIdleGeometryPointerHover(event: .entered, in: state)
+        }
+        state.interactionView.pointerHoverMoved = { [weak self] in
+            guard let self, let state = self.windows[identifier] else { return }
+            self.handleIdleGeometryPointerHover(event: .moved, in: state)
+        }
+        state.interactionView.pointerHoverExited = { [weak self] in
+            guard let self, let state = self.windows[identifier] else { return }
+            self.handleIdleGeometryPointerHover(event: .exited, in: state)
+        }
         state.interactionView.keyEvent = { [weak self] event, kind, pressed in
             self?.handleKeyEvent(
                 in: identifier,
@@ -1893,7 +1956,14 @@ public final class ProductionGUIHostWindowController:
             state.pointerGestureInProgress = false
             state.pointerController = PointerInteractionController()
             if state.captureReadyCommitted {
-                scheduleIdleGeometryReconcile(in: state)
+                let now = SystemMonotonicClock().now().nanoseconds
+                let action = state.idleGeometryReconcilePolicy
+                    .notePointerGestureEnded(
+                        windowVisible: isIdleGeometryWindowVisible(state),
+                        appActive: isIdleGeometryAppActive(),
+                        at: now
+                    )
+                applyIdleGeometryReconcileAction(action, in: state)
             }
             return true
         } catch {
@@ -4893,6 +4963,111 @@ public final class ProductionGUIHostWindowController:
         )
     }
 
+    private enum IdleGeometryHoverEvent {
+        case entered
+        case moved
+        case exited
+    }
+
+    @MainActor
+    private func isIdleGeometryWindowVisible(
+        _ state: ProductionGUIHostWindowState
+    ) -> Bool {
+        guard presentsWindows else { return true }
+        return !state.window.isMiniaturized
+            && state.window.occlusionState.contains(.visible)
+    }
+
+    @MainActor
+    private func isIdleGeometryAppActive() -> Bool {
+        if let applicationIsActive {
+            return applicationIsActive()
+        }
+        return presentsWindows ? NSApp.isActive : true
+    }
+
+    @MainActor
+    private func handleIdleGeometryPointerHover(
+        event: IdleGeometryHoverEvent,
+        in state: ProductionGUIHostWindowState
+    ) {
+        guard idleGeometryReconcilePolicyTemplate != nil,
+              state.closeLifecycle.acceptsWork
+        else { return }
+        let now = SystemMonotonicClock().now().nanoseconds
+        let visible = isIdleGeometryWindowVisible(state)
+        let active = isIdleGeometryAppActive()
+        let action: ProductionIdleGeometryReconcilePolicy.Action
+        switch event {
+        case .entered:
+            action = state.idleGeometryReconcilePolicy.notePointerEntered(
+                windowVisible: visible,
+                appActive: active,
+                at: now
+            )
+        case .moved:
+            action = state.idleGeometryReconcilePolicy.notePointerMoved(
+                windowVisible: visible,
+                appActive: active,
+                at: now
+            )
+        case .exited:
+            action = state.idleGeometryReconcilePolicy.notePointerExited(
+                windowVisible: visible,
+                appActive: active,
+                at: now
+            )
+        }
+        guard state.captureReadyCommitted else { return }
+        applyIdleGeometryReconcileAction(action, in: state)
+    }
+
+    @MainActor
+    private func handleIdleGeometryVisibilityOrActivationChange(
+        in state: ProductionGUIHostWindowState,
+        becameActiveOrVisible: Bool
+    ) {
+        guard idleGeometryReconcilePolicyTemplate != nil,
+              state.closeLifecycle.acceptsWork
+        else { return }
+        let now = SystemMonotonicClock().now().nanoseconds
+        let action = state.idleGeometryReconcilePolicy
+            .noteVisibilityOrActivationChanged(
+                windowVisible: isIdleGeometryWindowVisible(state),
+                appActive: isIdleGeometryAppActive(),
+                becameActiveOrVisible: becameActiveOrVisible,
+                at: now
+            )
+        guard state.captureReadyCommitted else { return }
+        applyIdleGeometryReconcileAction(action, in: state)
+    }
+
+    @MainActor
+    private func applyIdleGeometryReconcileAction(
+        _ action: ProductionIdleGeometryReconcilePolicy.Action,
+        in state: ProductionGUIHostWindowState
+    ) {
+        switch action {
+        case .pause:
+            pauseIdleGeometryReconcileSchedule(in: state)
+        case .schedule(let interval):
+            scheduleIdleGeometryReconcile(in: state, intervalOverride: interval)
+        case .triggerNow:
+            triggerImmediateIdleGeometryReconcileIfEligible(in: state)
+        }
+    }
+
+    @MainActor
+    private func pauseIdleGeometryReconcileSchedule(
+        in state: ProductionGUIHostWindowState
+    ) {
+        state.idleGeometryReconcileWorkItem?.cancel()
+        state.idleGeometryReconcileWorkItem = nil
+        if !state.idleGeometryReconcileInFlight {
+            state.idleGeometryReconcileToken = nil
+        }
+    }
+
     @MainActor
     private func stopIdleGeometryReconcile(
         in state: ProductionGUIHostWindowState
@@ -4905,12 +5080,12 @@ public final class ProductionGUIHostWindowController:
 
     @MainActor
     private func scheduleIdleGeometryReconcile(
-        in state: ProductionGUIHostWindowState
+        in state: ProductionGUIHostWindowState,
+        intervalOverride: TimeInterval? = nil
     ) {
         state.idleGeometryReconcileWorkItem?.cancel()
         state.idleGeometryReconcileWorkItem = nil
-        guard let interval = idleGeometryReconcileInterval,
-              interval > 0,
+        guard idleGeometryReconcilePolicyTemplate != nil,
               state.closeLifecycle.acceptsWork,
               state.captureReadyCommitted,
               state.captureReadyActivationID != nil,
@@ -4918,6 +5093,28 @@ public final class ProductionGUIHostWindowController:
               case .live = state.liveModel.videoAvailability
         else {
             state.idleGeometryReconcileToken = nil
+            return
+        }
+        let now = SystemMonotonicClock().now().nanoseconds
+        let resolvedInterval: TimeInterval?
+        if let intervalOverride {
+            resolvedInterval =
+                isIdleGeometryWindowVisible(state) && isIdleGeometryAppActive()
+                    && intervalOverride > 0
+                ? intervalOverride
+                : nil
+        } else {
+            resolvedInterval = state.idleGeometryReconcilePolicy
+                .nextScheduledInterval(
+                    windowVisible: isIdleGeometryWindowVisible(state),
+                    appActive: isIdleGeometryAppActive(),
+                    nowNanoseconds: now
+                )
+        }
+        guard let interval = resolvedInterval, interval > 0 else {
+            if !state.idleGeometryReconcileInFlight {
+                state.idleGeometryReconcileToken = nil
+            }
             return
         }
         let token = UUID()
@@ -4939,11 +5136,14 @@ public final class ProductionGUIHostWindowController:
     private func triggerImmediateIdleGeometryReconcileIfEligible(
         in state: ProductionGUIHostWindowState
     ) {
-        guard let interval = idleGeometryReconcileInterval,
-              interval > 0,
+        guard idleGeometryReconcilePolicyTemplate != nil,
               state.closeLifecycle.acceptsWork,
+              isIdleGeometryWindowVisible(state),
               isIdleGeometryReconcileEligible(in: state)
-        else { return }
+        else {
+            scheduleIdleGeometryReconcile(in: state)
+            return
+        }
         state.idleGeometryReconcileWorkItem?.cancel()
         state.idleGeometryReconcileWorkItem = nil
         let token = UUID()
@@ -4961,6 +5161,12 @@ public final class ProductionGUIHostWindowController:
               state.closeLifecycle.acceptsWork
         else { return }
         state.idleGeometryReconcileWorkItem = nil
+        guard isIdleGeometryWindowVisible(state),
+              isIdleGeometryAppActive()
+        else {
+            pauseIdleGeometryReconcileSchedule(in: state)
+            return
+        }
         guard isIdleGeometryReconcileEligible(in: state) else {
             scheduleIdleGeometryReconcile(in: state)
             return
@@ -4982,6 +5188,9 @@ public final class ProductionGUIHostWindowController:
         let videoToken = state.boundVideoToken ?? state.videoBindingToken
         let windowID = state.windowID
         state.idleGeometryReconcileInFlight = true
+        state.idleGeometryReconcilePolicy.noteReconcileStarted(
+            at: SystemMonotonicClock().now().nanoseconds
+        )
         runtimeQueue.async { [weak self] in
             let transition = try? session.markLiveCaptureReady(
                 captureActivationID: activationID
@@ -6511,6 +6720,7 @@ private final class ProductionGUIHostWindowState {
     var awaitingLiveResizePresentation = false
     var scheduledLiveResizeSequence: UInt64?
     var settlingLiveResizeSequence: UInt64?
+    var idleGeometryReconcilePolicy = ProductionIdleGeometryReconcilePolicy.production
     var idleGeometryReconcileWorkItem: DispatchWorkItem?
     var idleGeometryReconcileToken: UUID?
     var idleGeometryReconcileInFlight = false

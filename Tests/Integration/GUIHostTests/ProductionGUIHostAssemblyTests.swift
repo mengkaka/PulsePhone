@@ -2397,6 +2397,119 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         )
     }
 
+    func testIdleGeometryReconcilePolicyPausesWhenHiddenOrInactiveAndWakesOnHoverAndBackoff() {
+        let ns: (Double) -> UInt64 = { UInt64($0 * 1_000_000_000) }
+        var policy = ProductionIdleGeometryReconcilePolicy.production
+
+        // Hidden/occluded window always pauses, even on pointer enter.
+        XCTAssertNil(policy.nextScheduledInterval(
+            windowVisible: false,
+            appActive: true,
+            nowNanoseconds: ns(1.0)
+        ))
+        XCTAssertEqual(
+            policy.notePointerEntered(
+                windowVisible: false,
+                appActive: true,
+                at: ns(1.0)
+            ),
+            .pause
+        )
+
+        // Visible window while app is inactive: passive background polling is paused (0 requests),
+        // but hovering into the visible canvas triggers an immediate pre-sync before clicking.
+        XCTAssertNil(policy.nextScheduledInterval(
+            windowVisible: true,
+            appActive: false,
+            nowNanoseconds: ns(2.0)
+        ))
+        XCTAssertEqual(
+            policy.notePointerEntered(
+                windowVisible: true,
+                appActive: false,
+                at: ns(2.0)
+            ),
+            .triggerNow
+        )
+        policy.noteReconcileStarted(at: ns(2.0))
+        // Within 0.35 s throttle window, repeated hover does not burst.
+        XCTAssertEqual(
+            policy.notePointerEntered(
+                windowVisible: true,
+                appActive: false,
+                at: ns(2.1)
+            ),
+            .pause
+        )
+
+        // Active app + visible window: inside canvas within 10 s -> hot 0.35 s cadence.
+        XCTAssertEqual(
+            policy.nextScheduledInterval(
+                windowVisible: true,
+                appActive: true,
+                nowNanoseconds: ns(3.0)
+            ),
+            0.35
+        )
+        // Stationary inside canvas for >= 10 s -> backs off to cool 2.0 s cadence.
+        XCTAssertEqual(
+            policy.nextScheduledInterval(
+                windowVisible: true,
+                appActive: true,
+                nowNanoseconds: ns(13.0)
+            ),
+            2.0
+        )
+        // Moving the mouse inside the canvas after backoff wakes immediately and returns to hot 0.35 s.
+        XCTAssertEqual(
+            policy.notePointerMoved(
+                windowVisible: true,
+                appActive: true,
+                at: ns(13.2)
+            ),
+            .triggerNow
+        )
+        policy.noteReconcileStarted(at: ns(13.2))
+        // Subsequent mouse moves while already hot just keep hot 0.35 s without spamming.
+        XCTAssertEqual(
+            policy.notePointerMoved(
+                windowVisible: true,
+                appActive: true,
+                at: ns(13.8)
+            ),
+            .schedule(0.35)
+        )
+        // Pointer exiting canvas immediately backs off to cool 2.0 s.
+        XCTAssertEqual(
+            policy.notePointerExited(
+                windowVisible: true,
+                appActive: true,
+                at: ns(14.0)
+            ),
+            .schedule(2.0)
+        )
+        // Visibility/activation resume after cooldown triggers an immediate check.
+        XCTAssertEqual(
+            policy.noteVisibilityOrActivationChanged(
+                windowVisible: true,
+                appActive: true,
+                becameActiveOrVisible: true,
+                at: ns(15.0)
+            ),
+            .triggerNow
+        )
+        // App resigning active pauses background polling immediately.
+        XCTAssertEqual(
+            policy.noteVisibilityOrActivationChanged(
+                windowVisible: true,
+                appActive: false,
+                becameActiveOrVisible: false,
+                at: ns(15.1)
+            ),
+            .pause
+        )
+    }
+
     func testCaptureReadyRecoveryRequiresOriginalConnectionEpoch() throws {
         let target = try CanonicalUDID(canonicalString: "M2031-CAPTURE-RECOVERY")
         let attachment = try LiveAttachment(
