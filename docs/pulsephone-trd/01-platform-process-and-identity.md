@@ -442,7 +442,7 @@ evaluator 只判断“能否作为目标”。iPad 通过 evaluator 不表示任
 
 ### 7.3 Snapshot 模型
 
-CoreDevice 过滤 external 后，单内建屏保持唯一 primary 的兼容行为；多内建屏要求唯一明确 active 的屏，拒绝缺失或冲突状态。primary 不代表正在显示。方向取该屏 currentOrientation，交互尺寸取其 nativeSize 按方向投影；AV 视频和截图可按不同倍率输出，不能替代设备坐标。换屏造成尺寸或方向改变时即使 connectionEpoch 未变也推进 geometryRevision。显示 uniqueId 限 Helper 内本次请求使用，不进入公开结果、日志或持久缓存。
+CoreDevice 过滤 external 后，单内建屏保持唯一 primary 的兼容行为；多内建屏要求唯一明确 active 的屏，拒绝缺失或冲突状态。primary 不代表正在显示。规范显示方向由该屏 `nativeOrientation`（缺省按 `rot0` 兼容，非法值拒绝）与 `currentOrientation` 合成（`(native + current) mod 360` 映射至 `portrait`/`landscapeRight`/`portraitUpsideDown`/`landscapeLeft`），交互逻辑尺寸取其 `nativeSize` 仅在 `currentOrientation` 为四分之一圈旋转（`rot90`/`rot270`）时交换宽高；非正方形屏若规范方向横竖与逻辑尺寸横竖矛盾则 fail closed。AV 视频和截图可按不同倍率输出，不能替代设备坐标；GUI 侧对齐校验须同时核对逻辑尺寸横竖与 `orientation` 方向族（竖屏含 `portrait`/`portraitUpsideDown`，横屏含 `landscapeLeft`/`landscapeRight`）。换屏造成尺寸或方向改变时即使 connectionEpoch 未变也推进 geometryRevision。显示 uniqueId 限 Helper 内本次请求使用，不进入公开结果、日志或持久缓存。
 
 ```text
 DeviceFactsSnapshot

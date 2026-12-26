@@ -84,6 +84,7 @@
 | `OBS-058` | SDK 取消等待掩盖已提交请求的未知结果 | Medium | `resolved` | `eaa7f85`；已提交后丢失终态不再降为等待取消 |
 | `OBS-059` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `resolved` | `7722389`；真实副本、替换与跨安装 peer 验证通过 |
 | `OBS-060` | Live Preview Audio 将无关聚合输入当成手机音源，失败后仍显示选中 | Medium | `resolved` | `98904ef` 限定同源采集；0.2.6 (1) 隔离包普通 iPhone 与 Duo 双机听音验收通过 |
+| `OBS-061` | 非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位 | High | `investigating` | `iPad8,1` 实测 `nativeOrientation=rot270` 导致全方向偏移 90°；TRD 01 合同更新并准备修复 Helper 与 GUI 对齐校验 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1786,3 +1787,11 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 - 2026-12-24，`resolved`，Medium。`4319756` 开发包在普通 iPhone 开启预览后，Duo 误选进程聚合输入而无声。合同 `662ee00`（PRD §9.11、TRD 06 §27.2），修复 `98904ef`：移除独立 Helper 与麦克风猜测，只播放当前窗口绑定的屏幕采集会话音频；失败复位 Off 并提示，隔离旧会话回调。
 - GUIHost 234 项、Media 28 项通过，覆盖同源隔离、失败、重试和释放；结构与 SDK 边界通过。隔离测试包 clean `98904ef`，0.2.6 (1)，appBundleContentHash `5284a6f0edf75f295bdf5708a6143d2fd49b4dea8a4d82d42592cabbd9bb976a`，本地证据 `.pulsephone-local/obs060/`。旧 Helper 入口已拒绝。
 - 普通 iPhone 27.3.1 与 Duo 27.3：owner 确认双机验收清单（两种开启顺序、独立开关与无串音）通过。GUIHost 日志在 17:34 和 17:44 均记录同会话音频配置与收样，预览启动后提交首个播放缓冲；听感以人工反馈为准。本次为开发包验收，不替代合并后的完整集成检查或正式发布验收。
+
+## OBS-061：非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位
+
+- 2026-12-26，`investigating`，High，TRD 01 §7.3、TRD 06 §26.1/§27.1.4，关联 `DV-020`。
+- 实测现象：全局 `0.2.6 (1)` 在 `iPad8,1`（iPad Pro 11-inch / iPadOS `26.7.3` build `23H131`）打开 Live 后视频正常显示，但所有方向点击与滑动方向错位。
+- 实测根因：只读 CoreDevice 探针确认该机主屏 `nativeSize=[2388,1668]`、`nativeOrientation="rot270"`、`UniversalHID` 触控服务 `_ServiceID=257` 采用与 iPhone 一致的正竖屏坐标系；三方向实测对应为 `landscapeLeft → currentOrientation=rot0`、`portrait → rot90`、`portraitUpsideDown → rot270`，严格满足 `(nativeOrientation + currentOrientation) mod 360`。`GoHelpers/internal/coredevice/backend.go` 的 `projectDisplay` 忽略 `nativeOrientation` 并按 `orientation` 前缀交换宽高，导致横屏被误报 `portrait`（发送 `(x,y)`）、正竖屏被误报 `landscapeRight`（上滑变右滑、左滑变下滑）。同期确认 `LiveWindowModel.aligns(with:)` 仅比对逻辑宽高未校验 `orientation` 方向族，`ProductionGUIHostLiveRuntime.geometry(_:matches:)` 竖屏分支漏掉 `portraitUpsideDown`。
+- 关闭条件：TRD 01 §7.3 合同同步；`projectDisplay` 合成 `nativeOrientation` 与 `currentOrientation`、仅在 `currentOrientation ∈ {rot90, rot270}` 交换 `nativeSize` 并对非正方形屏做方向/尺寸自洽 fail closed；GUI 补齐 `aligns(with:)` 方向族校验与 `portraitUpsideDown` 匹配；Go/Swift 回归覆盖四方向与负例；`make dev-live` 在 `iPad8,1` 实测四方向触控与滑动落点通过；合并后 `make build` 与 `make check` 通过。
+- 唯一下一动作：提交 TRD 01 合同变更，随后实施 Helper/GUI 修复与定向回归。
