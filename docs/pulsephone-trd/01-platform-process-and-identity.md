@@ -16,13 +16,14 @@
 macOS 14+
 Apple Silicon arm64
 USB transport only
-supportedDeviceClasses = [iPhone]
+supportedDeviceClasses = [iPhone, iPad]
+defaultDeviceClassPriority = [iPhone, iPad]
 targetCompatibleDeviceClasses = [iPhone, iPad]
-iOS targetCompatibility = 14.0+
+iOS / iPadOS targetCompatibility = 14.0+
 App Sandbox = off
 ```
 
-暂不支持 Intel、Universal binary、macOS 13 以下、Wi-Fi transport、iPod touch 和其他 device class。iPad 只在显式 `--udid` 下作为目标兼容设备：它不进入默认选择，没有任何 `actuallyVerified` 或 `releasedCapability` 声明，全部 Product Action 为 `notTested`。iOS 14～16 使用 legacy route，iOS 17+ 使用 modern route；具体命令范围由 Command Matrix 和已验证证据共同约束。
+暂不支持 Intel、Universal binary、macOS 13 以下、Wi-Fi transport、iPod touch 和其他 device class。iPhone 与 iPad 均支持显式 `--udid` 与默认目标选择（默认选择 `iPhone` 优先于 `iPad`，同类型内按 canonical UDID ASCII 序取第一台）。iOS/iPadOS 14～16 使用 legacy route，iOS/iPadOS 17+ 使用 modern route；具体命令范围由 Command Matrix 和已验证证据共同约束（iPadOS 17+ 已在 `iPad8,1` / `26.7.3` 完成实机矩阵验证，iPadOS 14–16 legacy route 仍见 `DV-020`）。
 
 ### 3.2 App bundle
 
@@ -419,15 +420,16 @@ canonical collision 必须 fail closed，不能选择任意 raw identity。
 
 ### 7.2 TargetSelection
 
-默认 eligible：
+默认 eligible（有序）：
 
 ```text
-USB + unique canonical identity + DeviceClass=iPhone
+USB + unique canonical identity + DeviceClass ∈ {iPhone, iPad}
+priority: DeviceClass=iPhone before DeviceClass=iPad; canonical ASCII byte order within each class
 ```
 
-按 canonical ASCII byte order 选第一台，再做 command compatibility。target selection 与 command capability 分离。
+按上述优先级选第一台，再做 command compatibility。target selection 与 command capability 分离，第一台不兼容时不得静默回退到后续设备（包括不得从不兼容的 iPhone 回退到 iPad）。
 
-显式 `--udid` 不受 default eligible 约束：它可以绑定 snapshot 内任何 canonical identity 唯一的 USB 设备，包括 `DeviceClass=iPad`。只连接 iPad 时省略 `--udid` 必须 fail closed 为 `noDeviceConnected`，不得把 iPad 提升为默认目标。
+显式 `--udid` 不受默认优先级约束：它可以绑定 snapshot 内任何 canonical identity 唯一的 USB 设备。无符合默认条件的设备（例如仅连接 iPod touch 或未连接任何设备）时，省略 `--udid` 必须 fail closed 为 `noDeviceConnected`。
 
 Compatibility evaluator 的 device class 规则：
 
@@ -438,7 +440,7 @@ planner.compatibility-evaluator.v1 (ruleVersion 2)
   facts 缺失                    -> unknown(deviceFactsUnavailable)
 ```
 
-evaluator 只判断“能否作为目标”。iPad 通过 evaluator 不表示任何 command 已验证，也不改变 default eligible 集合；iPad 的 command evidence 仍全部为 `notTested`。
+evaluator 只判断“能否作为目标”；实际已验证的设备型号与 OS build 仍由 `OBSERVED_ISSUES.md` 与 `DEFERRED_VALIDATION.md`（如 `DV-004`、`DV-020`）的精确证据约束。
 
 ### 7.3 Snapshot 模型
 
