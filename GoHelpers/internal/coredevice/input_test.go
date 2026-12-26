@@ -81,6 +81,83 @@ func TestKeyboardMacroPlanMatchesPythonContract(t *testing.T) {
 	}
 }
 
+func TestKeyboardMacroTextCursorAllMovesEmitValidHIDUsages(t *testing.T) {
+	expected := map[string]struct {
+		key       string
+		usage     uint16
+		modifiers []string
+	}{
+		"left":           {key: "left", usage: 0x50},
+		"right":          {key: "right", usage: 0x4f},
+		"up":             {key: "up", usage: 0x52},
+		"down":           {key: "down", usage: 0x51},
+		"word-left":      {key: "left", usage: 0x50, modifiers: []string{"option"}},
+		"word-right":     {key: "right", usage: 0x4f, modifiers: []string{"option"}},
+		"line-start":     {key: "left", usage: 0x50, modifiers: []string{"command"}},
+		"line-end":       {key: "right", usage: 0x4f, modifiers: []string{"command"}},
+		"document-start": {key: "up", usage: 0x52, modifiers: []string{"command"}},
+		"document-end":   {key: "down", usage: 0x51, modifiers: []string{"command"}},
+	}
+	if len(cursorMoves) != len(expected) {
+		t.Fatalf("cursorMoves count = %d, want %d", len(cursorMoves), len(expected))
+	}
+	for move, want := range expected {
+		for _, selectValue := range []bool{false, true} {
+			steps, disposition, err := buildKeyboardMacro(map[string]any{
+				"commandID": "text.cursor",
+				"move":      move,
+				"count":     int64(3),
+				"select":    selectValue,
+			})
+			if err != nil || disposition != "cursorMoveDispatched" || len(steps) != 3 {
+				t.Fatalf("move=%s select=%v: plan = %#v %q %v", move, selectValue, steps, disposition, err)
+			}
+			wantMods := append([]string(nil), want.modifiers...)
+			if selectValue {
+				wantMods = append(wantMods, "shift")
+			}
+			for i, step := range steps {
+				if step.key != want.key {
+					t.Fatalf("move=%s select=%v step[%d].key = %q, want %q", move, selectValue, i, step.key, want.key)
+				}
+				if keyboardUsagesByName[step.key] != want.usage {
+					t.Fatalf("move=%s select=%v step[%d] usage = %#x, want %#x", move, selectValue, i, keyboardUsagesByName[step.key], want.usage)
+				}
+				if len(step.modifiers) != len(wantMods) {
+					t.Fatalf("move=%s select=%v step[%d].modifiers = %#v, want %#v", move, selectValue, i, step.modifiers, wantMods)
+				}
+				for j := range wantMods {
+					if step.modifiers[j] != wantMods[j] {
+						t.Fatalf("move=%s select=%v step[%d].modifiers = %#v, want %#v", move, selectValue, i, step.modifiers, wantMods)
+					}
+				}
+			}
+		}
+	}
+
+	// Verify executeKeyboardMacro dispatches real HID arrow keydown + release reports for basic left move.
+	steps, _, err := buildKeyboardMacro(map[string]any{
+		"commandID": "text.cursor",
+		"move":      "left",
+		"count":     int64(2),
+		"select":    false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reports [][]uint16
+	committed, stage, err := executeKeyboardMacro(steps, func(usages []uint16) error {
+		reports = append(reports, append([]uint16(nil), usages...))
+		return nil
+	}, func(time.Duration) {})
+	if err != nil || !committed || stage != "" {
+		t.Fatalf("executeKeyboardMacro = committed:%v stage:%q err:%v", committed, stage, err)
+	}
+	if len(reports) != 4 || len(reports[0]) != 1 || reports[0][0] != 0x50 || len(reports[1]) != 0 || len(reports[2]) != 1 || reports[2][0] != 0x50 || len(reports[3]) != 0 {
+		t.Fatalf("reports = %#v, want two 0x50 press/release pairs", reports)
+	}
+}
+
 func TestKeyboardServiceReadinessRetryReusesCreatedService(t *testing.T) {
 	var mu sync.Mutex
 	createCalls := 0

@@ -40,7 +40,10 @@ var cursorMoves = map[string]struct {
 	modifiers []string
 	key       string
 }{
-	"left": {}, "right": {}, "up": {}, "down": {},
+	"left":           {key: "left"},
+	"right":          {key: "right"},
+	"up":             {key: "up"},
+	"down":           {key: "down"},
 	"word-left":      {modifiers: []string{"option"}, key: "left"},
 	"word-right":     {modifiers: []string{"option"}, key: "right"},
 	"line-start":     {modifiers: []string{"command"}, key: "left"},
@@ -408,7 +411,11 @@ func buildKeyboardMacro(payload map[string]any) ([]keyboardChord, string, error)
 		if selectValue {
 			mods = append(mods, "shift")
 		}
-		return repeatedChord(mods, cursor.key, count), "cursorMoveDispatched", nil
+		steps := repeatedChord(mods, cursor.key, count)
+		if len(steps) != count {
+			return nil, "", errors.New("cursor")
+		}
+		return steps, "cursorMoveDispatched", nil
 	case "text.clear":
 		if len(payload) != 1 {
 			return nil, "", errors.New("shape")
