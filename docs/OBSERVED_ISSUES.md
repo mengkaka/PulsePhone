@@ -84,7 +84,10 @@
 | `OBS-058` | SDK 取消等待掩盖已提交请求的未知结果 | Medium | `resolved` | `eaa7f85`；已提交后丢失终态不再降为等待取消 |
 | `OBS-059` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `resolved` | `7722389`；真实副本、替换与跨安装 peer 验证通过 |
 | `OBS-060` | Live Preview Audio 将无关聚合输入当成手机音源，失败后仍显示选中 | Medium | `resolved` | `98904ef` 限定同源采集；0.2.6 (1) 隔离包普通 iPhone 与 Duo 双机听音验收通过 |
-| `OBS-061` | 非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位 | High | `investigating` | `iPad8,1` 实测 `nativeOrientation=rot270` 导致全方向偏移 90°；TRD 01 合同更新并准备修复 Helper 与 GUI 对齐校验 |
+| `OBS-061` | 非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位 | High | `resolved` | `d6d2232`/`e7c7955`；`iPad8,1` 四方向画图与 `rotate` 确认通过，集成分支 `make build` 与 `make check` 通过 |
+| `OBS-062` | Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势 | Medium | `open` | `iPad8,1` Procreate 撤销按钮（`x=0.025`）A/B 实证；需先修订 PRD/TRD 边缘判定合同 |
+| `OBS-063` | 单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180° | Medium | `open` | `iPad8,1` 倒竖屏与横屏 180° 翻转复现；需设计不阻塞首触的后台/事件几何同步方案 |
+| `OBS-064` | `CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热 | Medium | `open` | 日志实证空闲 `devicecontrol` 断连后永久 `0.15 ms` `outcomeUnknown`，冷启动 CLI `rotate` 报 `capabilityUnavailable` |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
 
@@ -1790,8 +1793,33 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-061：非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位
 
-- 2026-12-26，`investigating`，High，TRD 01 §7.3、TRD 06 §26.1/§27.1.4，关联 `DV-020`。
-- 实测现象：全局 `0.2.6 (1)` 在 `iPad8,1`（iPad Pro 11-inch / iPadOS `26.7.3` build `23H131`）打开 Live 后视频正常显示，但所有方向点击与滑动方向错位。
-- 实测根因：只读 CoreDevice 探针确认该机主屏 `nativeSize=[2388,1668]`、`nativeOrientation="rot270"`、`UniversalHID` 触控服务 `_ServiceID=257` 采用与 iPhone 一致的正竖屏坐标系；三方向实测对应为 `landscapeLeft → currentOrientation=rot0`、`portrait → rot90`、`portraitUpsideDown → rot270`，严格满足 `(nativeOrientation + currentOrientation) mod 360`。`GoHelpers/internal/coredevice/backend.go` 的 `projectDisplay` 忽略 `nativeOrientation` 并按 `orientation` 前缀交换宽高，导致横屏被误报 `portrait`（发送 `(x,y)`）、正竖屏被误报 `landscapeRight`（上滑变右滑、左滑变下滑）。同期确认 `LiveWindowModel.aligns(with:)` 仅比对逻辑宽高未校验 `orientation` 方向族，`ProductionGUIHostLiveRuntime.geometry(_:matches:)` 竖屏分支漏掉 `portraitUpsideDown`。
-- 关闭条件：TRD 01 §7.3 合同同步；`projectDisplay` 合成 `nativeOrientation` 与 `currentOrientation`、仅在 `currentOrientation ∈ {rot90, rot270}` 交换 `nativeSize` 并对非正方形屏做方向/尺寸自洽 fail closed；GUI 补齐 `aligns(with:)` 方向族校验与 `portraitUpsideDown` 匹配；Go/Swift 回归覆盖四方向与负例；`make dev-live` 在 `iPad8,1` 实测四方向触控与滑动落点通过；合并后 `make build` 与 `make check` 通过。
-- 唯一下一动作：提交 TRD 01 合同变更，随后实施 Helper/GUI 修复与定向回归。
+- 2026-12-26，`resolved`，High，TRD 01 §7.3、TRD 06 §26.1/§27.1.4，关联 `DV-020`。
+- 根因：`iPad8,1`（iPad Pro 11-inch / iPadOS `26.7.3` build `23H131`）主屏 `nativeSize=[2388,1668]`、`nativeOrientation="rot270"`、`UniversalHID` 触控服务 `_ServiceID=257` 采用与 iPhone 一致的正竖屏坐标系；真实方向满足 `(nativeOrientation + currentOrientation) mod 360`。旧 `GoHelpers/internal/coredevice/backend.go` 的 `projectDisplay` 忽略 `nativeOrientation` 并按 `orientation` 前缀交换宽高，导致四方向整体偏移 90°；同期 `LiveWindowModel.aligns(with:)` 未校验 `orientation` 方向族，`ProductionGUIHostLiveRuntime.geometry(_:matches:)` 竖屏分支遗漏 `portraitUpsideDown`。
+- 修复：合同 `d6d2232`（TRD 01 §7.3），实现 `e7c7955`：`projectDisplay` 合成 `nativeOrientation` 与 `currentOrientation`、仅在 `currentOrientation ∈ {rot90, rot270}` 交换 `nativeSize` 并对非正方形屏做方向/尺寸自洽 fail closed；GUI 补齐 `aligns(with:)` 方向族校验与 `portraitUpsideDown` 匹配，并补充 Go/Swift 单元测试。
+- 验证：开发包在 `iPad8,1` 实测四方向 `getdisplayinfo` 投影精确匹配（`portrait` `1668×2388`、`landscapeRight` `2388×1668`、`portraitUpsideDown` `1668×2388`、`landscapeLeft` `2388×1668`）；用户于 `make dev-live` 窗口打开 Procreate 确认各旋转角度画图均正常；集成分支 `e7c7955` 开发包 `c240bffecf0608ee5bf814a2a08e4727503ea90bef703336d8c58a675ce105a4` 实测 `rotate right/left` 确认 `portrait ↔ landscapeRight` 且 `visibleOrientationConfirmed=true`。合并后 `e7c7955` 完整 `make build && make check` 通过（8 个 Go 包、Python tooling/registry 及全部 Swift 套件 0 失败，10 项条件性真机/打包测试按环境跳过；本机 `build/observations/obs061/check.log` SHA-256 `cd0a6a1da8c50fa87acd8b5413ee5160896ee6785b58656d8a5fbe3c6cbd210e`）。未执行正式发布；iPad 完整 `DV-020` 验收与新暴露的贴边点击/180° 翻转/rotate 断连分别由 `OBS-062`～`OBS-064` 承接。
+
+## OBS-062：Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势
+
+- 2026-12-26，`open`，Medium，PRD §8.4/§26、TRD 06 §26.2、`Fixtures/product-actions/pointer-interaction/cases.v1.json`。
+- 实测现象：在 `iPad8,1`（`1668×2388`）Procreate 竖屏中，左侧工具栏宽 `0~83 px`（`0%~4.98%`），撤销按钮（`↩`）中心位于 `x=42 px (2.52%)`、`y=1678 px (70.3%)`。在 Live 窗口（`600×949 pt` 时距左边缘 `15.1 pt`，默认 `375×537 pt` 时仅 `9.4 pt`）点击撤销按钮无任何响应（日志 `11:17:24~11:17:26` 四次点击均正常送达无报错），而在 iPad 屏幕直接点击立即生效。
+- 实测根因与 A/B 证据：`PointerInteractionController.edgeSnapPoints = 18.0` 在 `mouseDown` 阶段即把距任意边缘 `<= 18 pt` 的点强制吸附到 `0/1` 并分类为 `edge = .left/.right/.top/.bottom`，导致 `GoHelpers/internal/coredevice/backend.go` 放弃 Universal HID 改发 `IndigoDigitizerEvent` 系统边缘手势。同机 A/B 对照（画布暗像素基线 `273`）：`PulsePhone tap --x 0.025 --y 0.703`（撤销中心，Universal HID）与 `--x 0.04 --y 0.703` 均立即撤销（`273 -> 0`），`--x 0.025 --y 0.740` 立即重做（`0 -> 273`）；而模拟吸附后的 `--x 0 --y 0.703` 无任何效果（`273 -> 273`）。
+- 影响范围：iPhone 与 iPad 上所有紧贴屏幕四边（尤其窄窗口左右边）的按钮与工具栏控件。
+- 关闭条件：先更新 PRD/TRD 与 `Fixtures/product-actions/pointer-interaction/cases.v1.json` 边缘判定合同（区分原地点击与向内边缘拖拽，或收窄画内吸附区并保留外侧 slop）；实现与回归覆盖贴边点击和四向系统边缘手势；在真机 Procreate 撤销按钮及系统边缘手势（如底部 Home/Switcher、顶部控制中心）双边验收通过。
+- 唯一下一动作：与 owner 确认新的边缘手势判定策略（如“画内点击不劫持为边缘手势，仅向内拖拽或极窄/画外起手才走 Indigo edge”）后先提交 PRD/TRD 变更。
+
+## OBS-063：单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180°
+
+- 2026-12-26，`open`，Medium，PRD §8.4、TRD 06 §26.1/§26.2。
+- 实测现象：在已打开的 Live 会话中将设备原地物理翻转 180°（iPad 正竖屏 ↔ 倒竖屏，或 iPhone/iPad 左横屏 ↔ 右横屏），画面因采集端自动正向旋转而显示正常，但后续点击落点与滑动方向全部反 180°（`(1-x, 1-y)`），直到发生 90° 横竖切换、成功 `rotate` 或重连 Live 才恢复。
+- 根因：1）AVFoundation `CMSampleBuffer` 在 180° 翻转前后宽高完全相同（如 `1200×1718` 或 `1718×1200`），`ProductionVideoSession` 不推进 `formatRevision`，`ProductionGUIHost.applyVideoPresentation()` 不触发 `displayGeometry` 刷新；2）单内建屏设备为保障首触延迟（TRD 06 §26.1），`GoHelpers/internal/coredevice/touch_target.go` 在 `builtInCount == 1` 时走 `mainTouchscreen` 快路径不读取 `getdisplayinfo`，Runtime `StreamOpen` 仅核对缓存的 `currentGeometry`，使过期方向一直保留。
+- 影响范围：所有单内建屏 iPhone（`landscapeLeft ↔ landscapeRight`）与 iPad（`portrait ↔ portraitUpsideDown`、`landscapeLeft ↔ landscapeRight`）。
+- 关闭条件：在不增加 `mouseDown` 首触关键路径阻塞延迟的前提下（TRD 06 §26.1），补充事件驱动或低频/空闲异步几何复核机制并在方向变更时原子推进 `geometryRevision` 同步 GUI/Runtime；单测与真机 180° 物理翻转后立即点击/滑动验收通过。
+- 唯一下一动作：确认后台异步复核周期与合同边界（TRD 06 §26.1）后实施修复。
+
+## OBS-064：`CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热
+
+- 2026-12-26，`open`，Medium，TRD 05、TRD 06 §26/§27.1（`device.rotate`）。
+- 实测现象：1）长时 Live 会话空闲约 25 分钟后（`2026-12-26 10:35:06 → 11:00:00`），GUI 工具栏 Rotate 与 CLI `PulsePhone rotate` 连续全部在 `0.15~0.4 ms` 内返回 `outcomeUnknown` 且屏幕不旋转，重启会话前永不恢复；2）冷启动 CLI（尚未打开 Live 或执行坐标命令）直接运行 `PulsePhone rotate --direction right` 返回 `capabilityUnavailable`，先执行一次 `PulsePhone tap` 填充 `displayGeometry` 后，同一开发包的 `rotate right/left` 立即成功且 `visibleOrientationConfirmed=true`。
+- 根因：1）`GoHelpers/internal/coredevice/backend.go` 的 `ensureReady` 在 generation 启动时预打开 `com.apple.coredevice.devicecontrol` 并永久缓存在 `backend.services["orientation"]`，`backend.rotate()` 调用失败时既未做发送前 `preflight()` 检查，也未像 `appControl`（`OBS-040`）、`pasteboard`（`OBS-035`）或 `deviceinfo` 那样失效重开服务，导致空闲断连后的死连接永久污染整代 Helper；2）`Sources/PulsePhoneRuntimeExecutable/ProductionRuntimeServer.swift` 的 `isCoordinateCommand(_:)` 仅包含 `touch.tap/drag/swipe` 未包含 `device.rotate`，导致冷启动且 `snapshot.geometry == nil` 时不自动刷新 `displayGeometry`。
+- 关闭条件：为 `orientation` 服务实现与 `appControl` 一致的发送前 `preflight()` / 按需重开及失联后清理失效缓存（已发送后的不确定错误仍保留 `outcomeUnknown` 不自动重放）；为 `device.rotate` 补齐缺失 `displayGeometry` 时的 admission 刷新；Go/Swift 回归测试与真机冷启动 CLI 及断连恢复验收通过。
+- 唯一下一动作：按 `OBS-040` 同类机制设计 `orientation` 服务生命周期修复与冷启动几何预热，并补齐单元测试。
