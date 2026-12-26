@@ -996,6 +996,7 @@ public final class ProductionGUIHostWindowController:
             "stage=windowDidEndLiveResize sequence=\(pending.sequence, privacy: .public) synthesized=\(synthesizedPending, privacy: .public) inLiveResize=\(window.inLiveResize, privacy: .public) actualWidth=\(window.frame.width, privacy: .public) actualHeight=\(window.frame.height, privacy: .public) expectedWidth=\(pending.expectedFrameSize.width, privacy: .public) expectedHeight=\(pending.expectedFrameSize.height, privacy: .public)"
         )
         if finishLiveResizeVideoTransition(in: state) {
+            scheduleIdleGeometryReconcile(in: state)
             return
         }
         scheduleLiveResizeSettlement(
@@ -1003,6 +1004,7 @@ public final class ProductionGUIHostWindowController:
             sequence: pending.sequence,
             attempt: 0
         )
+        scheduleIdleGeometryReconcile(in: state)
     }
 
     @MainActor
@@ -1031,6 +1033,10 @@ public final class ProductionGUIHostWindowController:
         guard let state = state(from: notification) else { return }
         _ = state.liveModel.windowDidEnterFullscreen()
         applyWindowReservation(state)
+        handleIdleGeometryVisibilityOrActivationChange(
+            in: state,
+            becameActiveOrVisible: true
+        )
     }
 
     @MainActor
@@ -4123,7 +4129,7 @@ public final class ProductionGUIHostWindowController:
     }
 
     @MainActor
-    private func apply(_ inventory: VideoSourceInventory) {
+    func apply(_ inventory: VideoSourceInventory) {
         latestInventory = inventory
         sourceResolver.apply(inventory)
         for state in windows.values {
@@ -5019,7 +5025,11 @@ public final class ProductionGUIHostWindowController:
             )
         }
         guard state.captureReadyCommitted else { return }
-        applyIdleGeometryReconcileAction(action, in: state)
+        applyIdleGeometryReconcileAction(
+            action,
+            in: state,
+            forceReschedule: event == .exited
+        )
     }
 
     @MainActor
@@ -5045,13 +5055,18 @@ public final class ProductionGUIHostWindowController:
     @MainActor
     private func applyIdleGeometryReconcileAction(
         _ action: ProductionIdleGeometryReconcilePolicy.Action,
-        in state: ProductionGUIHostWindowState
+        in state: ProductionGUIHostWindowState,
+        forceReschedule: Bool = false
     ) {
         switch action {
         case .pause:
             pauseIdleGeometryReconcileSchedule(in: state)
         case .schedule(let interval):
-            scheduleIdleGeometryReconcile(in: state, intervalOverride: interval)
+            scheduleIdleGeometryReconcile(
+                in: state,
+                intervalOverride: interval,
+                forceReschedule: forceReschedule
+            )
         case .triggerNow:
             triggerImmediateIdleGeometryReconcileIfEligible(in: state)
         }
@@ -5063,28 +5078,24 @@ public final class ProductionGUIHostWindowController:
     ) {
         state.idleGeometryReconcileWorkItem?.cancel()
         state.idleGeometryReconcileWorkItem = nil
-        if !state.idleGeometryReconcileInFlight {
-            state.idleGeometryReconcileToken = nil
-        }
+        state.idleGeometryReconcileScheduleToken = nil
+        state.idleGeometryReconcileScheduledDeadlineNanoseconds = nil
     }
 
     @MainActor
     private func stopIdleGeometryReconcile(
         in state: ProductionGUIHostWindowState
     ) {
-        state.idleGeometryReconcileWorkItem?.cancel()
-        state.idleGeometryReconcileWorkItem = nil
-        state.idleGeometryReconcileToken = nil
-        state.idleGeometryReconcileInFlight = false
+        pauseIdleGeometryReconcileSchedule(in: state)
+        state.idleGeometryReconcileInFlightToken = nil
     }
 
     @MainActor
     private func scheduleIdleGeometryReconcile(
         in state: ProductionGUIHostWindowState,
-        intervalOverride: TimeInterval? = nil
+        intervalOverride: TimeInterval? = nil,
+        forceReschedule: Bool = false
     ) {
-        state.idleGeometryReconcileWorkItem?.cancel()
-        state.idleGeometryReconcileWorkItem = nil
         guard idleGeometryReconcilePolicyTemplate != nil,
               state.closeLifecycle.acceptsWork,
               state.captureReadyCommitted,
@@ -5092,7 +5103,13 @@ public final class ProductionGUIHostWindowController:
               state.runtimeSession != nil,
               case .live = state.liveModel.videoAvailability
         else {
-            state.idleGeometryReconcileToken = nil
+            pauseIdleGeometryReconcileSchedule(in: state)
+            return
+        }
+        // Let an in-flight reconcile finish and schedule the next tick in its
+        // completion handler without clobbering its in-flight identity.
+        if state.idleGeometryReconcileInFlight {
+            pauseIdleGeometryReconcileSchedule(in: state)
             return
         }
         let now = SystemMonotonicClock().now().nanoseconds
@@ -5112,17 +5129,30 @@ public final class ProductionGUIHostWindowController:
                 )
         }
         guard let interval = resolvedInterval, interval > 0 else {
-            if !state.idleGeometryReconcileInFlight {
-                state.idleGeometryReconcileToken = nil
-            }
+            pauseIdleGeometryReconcileSchedule(in: state)
             return
         }
-        let token = UUID()
+        let intervalNanoseconds = UInt64(min(interval, 86_400) * 1_000_000_000)
+        let desiredDeadline = now &+ intervalNanoseconds
+        if !forceReschedule,
+           state.idleGeometryReconcileWorkItem != nil,
+           let existingDeadline =
+               state.idleGeometryReconcileScheduledDeadlineNanoseconds,
+           existingDeadline <= desiredDeadline
+        {
+            return
+        }
+        pauseIdleGeometryReconcileSchedule(in: state)
+        let scheduleToken = UUID()
         let windowID = state.windowID
-        state.idleGeometryReconcileToken = token
+        state.idleGeometryReconcileScheduleToken = scheduleToken
+        state.idleGeometryReconcileScheduledDeadlineNanoseconds = desiredDeadline
         let workItem = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                self?.runIdleGeometryReconcile(token: token, windowID: windowID)
+                self?.runIdleGeometryReconcile(
+                    scheduleToken: scheduleToken,
+                    windowID: windowID
+                )
             }
         }
         state.idleGeometryReconcileWorkItem = workItem
@@ -5144,40 +5174,35 @@ public final class ProductionGUIHostWindowController:
             scheduleIdleGeometryReconcile(in: state)
             return
         }
-        state.idleGeometryReconcileWorkItem?.cancel()
-        state.idleGeometryReconcileWorkItem = nil
-        let token = UUID()
-        state.idleGeometryReconcileToken = token
-        performIdleGeometryReconcile(in: state, token: token)
+        pauseIdleGeometryReconcileSchedule(in: state)
+        performIdleGeometryReconcile(in: state)
     }
 
     @MainActor
     private func runIdleGeometryReconcile(
-        token: UUID,
+        scheduleToken: UUID,
         windowID: String
     ) {
         guard let state = windows[windowID],
-              state.idleGeometryReconcileToken == token,
+              state.idleGeometryReconcileScheduleToken == scheduleToken,
               state.closeLifecycle.acceptsWork
         else { return }
-        state.idleGeometryReconcileWorkItem = nil
+        pauseIdleGeometryReconcileSchedule(in: state)
         guard isIdleGeometryWindowVisible(state),
               isIdleGeometryAppActive()
         else {
-            pauseIdleGeometryReconcileSchedule(in: state)
             return
         }
         guard isIdleGeometryReconcileEligible(in: state) else {
             scheduleIdleGeometryReconcile(in: state)
             return
         }
-        performIdleGeometryReconcile(in: state, token: token)
+        performIdleGeometryReconcile(in: state)
     }
 
     @MainActor
     private func performIdleGeometryReconcile(
-        in state: ProductionGUIHostWindowState,
-        token: UUID
+        in state: ProductionGUIHostWindowState
     ) {
         guard let activationID = state.captureReadyActivationID,
               let session = state.runtimeSession
@@ -5185,9 +5210,11 @@ public final class ProductionGUIHostWindowController:
             scheduleIdleGeometryReconcile(in: state)
             return
         }
+        pauseIdleGeometryReconcileSchedule(in: state)
+        let inFlightToken = UUID()
         let videoToken = state.boundVideoToken ?? state.videoBindingToken
         let windowID = state.windowID
-        state.idleGeometryReconcileInFlight = true
+        state.idleGeometryReconcileInFlightToken = inFlightToken
         state.idleGeometryReconcilePolicy.noteReconcileStarted(
             at: SystemMonotonicClock().now().nanoseconds
         )
@@ -5199,10 +5226,11 @@ public final class ProductionGUIHostWindowController:
                 MainActor.assumeIsolated {
                     guard let self,
                           let current = self.windows[windowID],
-                          current.idleGeometryReconcileToken == token,
+                          current.idleGeometryReconcileInFlightToken
+                            == inFlightToken,
                           current.closeLifecycle.acceptsWork
                     else { return }
-                    current.idleGeometryReconcileInFlight = false
+                    current.idleGeometryReconcileInFlightToken = nil
                     defer { self.scheduleIdleGeometryReconcile(in: current) }
                     guard current.runtimeSession === session,
                           current.captureReadyActivationID == activationID,
@@ -6722,8 +6750,12 @@ private final class ProductionGUIHostWindowState {
     var settlingLiveResizeSequence: UInt64?
     var idleGeometryReconcilePolicy = ProductionIdleGeometryReconcilePolicy.production
     var idleGeometryReconcileWorkItem: DispatchWorkItem?
-    var idleGeometryReconcileToken: UUID?
-    var idleGeometryReconcileInFlight = false
+    var idleGeometryReconcileScheduleToken: UUID?
+    var idleGeometryReconcileScheduledDeadlineNanoseconds: UInt64?
+    var idleGeometryReconcileInFlightToken: UUID?
+    var idleGeometryReconcileInFlight: Bool {
+        idleGeometryReconcileInFlightToken != nil
+    }
 
     init(
         availabilityOverlay: ProductionGUIHostAvailabilityOverlayView,

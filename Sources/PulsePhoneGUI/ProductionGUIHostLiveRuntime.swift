@@ -1430,7 +1430,7 @@ struct ProductionIdleGeometryReconcilePolicy: Equatable, Sendable {
         pointerInsideCanvas = true
         lastPointerActivityNanoseconds = nowNanoseconds
         guard windowVisible else { return .pause }
-        if !wasHot, canTriggerImmediate(at: nowNanoseconds) {
+        if (!wasHot || !appActive), canTriggerImmediate(at: nowNanoseconds) {
             return .triggerNow
         }
         guard appActive else { return .pause }

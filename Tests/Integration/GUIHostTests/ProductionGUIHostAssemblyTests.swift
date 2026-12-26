@@ -1,12 +1,14 @@
 @testable import PulsePhoneSDK
 import AppKit
+import CoreMedia
+import CoreVideo
 import Darwin
 import Dispatch
 import Foundation
 @testable import PulsePhoneGUI
 import PulsePhoneClientCore
 import PulsePhoneHostPaths
-import PulsePhoneMedia
+@testable import PulsePhoneMedia
 import PulsePhoneRuntimeState
 import PulsePhoneSharedDefinitions
 import XCTest
@@ -2508,6 +2510,189 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
             ),
             .pause
         )
+        // Moving the mouse inside a visible inactive window still wakes on demand
+        // (throttled by minimumImmediateSpacing) because no background timer is running.
+        XCTAssertEqual(
+            policy.notePointerMoved(
+                windowVisible: true,
+                appActive: false,
+                at: ns(15.6)
+            ),
+            .triggerNow
+        )
+        policy.noteReconcileStarted(at: ns(15.6))
+        XCTAssertEqual(
+            policy.notePointerMoved(
+                windowVisible: true,
+                appActive: false,
+                at: ns(15.7)
+            ),
+            .pause
+        )
+    }
+
+    @MainActor
+    func testIdleGeometryReconcileSurvivesConcurrentHoverDuringInFlightAndContinuousMouseMoves() async throws {
+        let target = try CanonicalUDID(canonicalString: "OBS063-RECONCILE-CONCURRENCY")
+        let attached = expectation(description: "reconcile runtime attached")
+        let closed = expectation(description: "reconcile runtime closed")
+        let session = try MockGUIHostRuntimeSession(
+            target: target,
+            attached: attached,
+            closed: closed,
+            supportsPointerStreams: true
+        )
+        let initialGeometry = try DisplayGeometryDTO(
+            connectionEpoch: 7,
+            geometryRevision: 1,
+            logicalHeight: 448,
+            logicalWidth: 640,
+            orientation: .landscapeLeft
+        )
+        let flippedGeometry = try DisplayGeometryDTO(
+            connectionEpoch: 7,
+            geometryRevision: 2,
+            logicalHeight: 448,
+            logicalWidth: 640,
+            orientation: .landscapeRight
+        )
+        let returnedGeometry = try DisplayGeometryDTO(
+            connectionEpoch: 7,
+            geometryRevision: 3,
+            logicalHeight: 448,
+            logicalWidth: 640,
+            orientation: .landscapeLeft
+        )
+        session.setCaptureReadyGeometry(initialGeometry)
+
+        let sourceID = String(repeating: "b", count: 64)
+        let mappingStore = InMemoryVideoSourceMappingStore()
+        _ = try mappingStore.replace(
+            target: target,
+            sourceID: sourceID,
+            proofKind: .operatorConfirmedPreview,
+            initialCanvasWidth: 448,
+            initialCanvasHeight: 640
+        )
+        let captureHarness = try IdleReconcileCaptureHarness(
+            sourceID: sourceID,
+            width: 640,
+            height: 448
+        )
+        let captureCoordinator = ProductionSourceCaptureCoordinator(
+            captureFactory: captureHarness.factory
+        )
+        let controller = ProductionGUIHostWindowController(
+            catalog: ProductionAVFoundationVideoSourceCatalog(),
+            mappingCoordinator: ProductionVideoSourceMappingCoordinator(
+                store: mappingStore
+            ),
+            captureCoordinator: captureCoordinator,
+            runtimeSessionFactory: { _ in session },
+            idleGeometryReconcilePolicy: ProductionIdleGeometryReconcilePolicy(
+                hotInterval: 0.08,
+                coolInterval: 0.40,
+                hotWindowDuration: 0.50,
+                minimumImmediateSpacing: 0.02
+            ),
+            toolbarRepositoryRoot: repositoryRoot(),
+            presentsWindows: false,
+            applicationIsActive: { true }
+        )
+        let identifier = try XCTUnwrap(controller.createWindow(for: target))
+        controller.stopMonitoring()
+        await fulfillment(of: [attached], timeout: 3)
+        try await waitUntil { session.events.contains("availability") }
+
+        let inventory = try VideoSourceInventory(
+            inventoryRevision: 1,
+            sources: [
+                try VideoSourceDescriptor(
+                    sourceID: sourceID,
+                    sourceEpoch: 7,
+                    activeFormatWidth: 640,
+                    activeFormatHeight: 448,
+                    displayName: "Test iPad",
+                    classification: .qualifiedPhoneScreen
+                ),
+            ]
+        )
+        controller.apply(inventory)
+
+        let window = try XCTUnwrap(NSApplication.shared.windows.first {
+            $0.identifier?.rawValue == identifier
+        })
+        Self.retainedHeadlessWindows.append(window)
+        let interaction = try XCTUnwrap(descendant(
+            in: try XCTUnwrap(window.contentView),
+            identifier: ProductionGUIHostViewIdentifier.interactionCanvas
+        ) as? ProductionGUIHostInteractionView)
+        // Drive frames through both the automatic probe and the bound live session
+        // until initial capture-ready geometry is adopted.
+        let initialDeadline = Date().addingTimeInterval(3.0)
+        while Date() < initialDeadline {
+            if interaction.geometry == initialGeometry {
+                break
+            }
+            if captureHarness.hasFrameHandler {
+                captureHarness.emit()
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(interaction.geometry, initialGeometry)
+
+        // Scenario 1: Hover enters and kicks off an immediate idle reconcile RPC.
+        // While that RPC is in flight, flood concurrent mouseMoved / mouseExited /
+        // mouseEntered / windowDidBecomeKey events (the exact sequence that used to
+        // overwrite the shared token and permanently wedge idleGeometryReconcileInFlight).
+        let rpcEntered = DispatchSemaphore(value: 0)
+        let allowRPCReturn = DispatchSemaphore(value: 0)
+        session.setCaptureReadyGeometry(flippedGeometry)
+        session.setNextCaptureReadyGate(
+            entered: rpcEntered,
+            release: allowRPCReturn
+        )
+
+        interaction.pointerHoverEntered?()
+        XCTAssertEqual(
+            rpcEntered.wait(timeout: .now() + 2),
+            .success,
+            "Expected immediate hover reconcile RPC to start"
+        )
+        for _ in 0..<5 {
+            interaction.pointerHoverMoved?()
+        }
+        interaction.pointerHoverExited?()
+        interaction.pointerHoverEntered?()
+        controller.windowDidBecomeKey(
+            Notification(name: NSWindow.didBecomeKeyNotification, object: window)
+        )
+        allowRPCReturn.signal()
+
+        try await waitUntil {
+            interaction.geometry == flippedGeometry
+        }
+
+        // Scenario 2: Flip back 180 degrees while continuously moving the pointer
+        // faster than hotInterval (0.08 s). Timer scheduling must NOT starve.
+        session.setCaptureReadyGeometry(returnedGeometry)
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline {
+            if interaction.geometry == returnedGeometry {
+                break
+            }
+            interaction.pointerHoverMoved?()
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertEqual(
+            interaction.geometry,
+            returnedGeometry,
+            "Expected continuous pointer movement not to starve hot-cadence 180-degree reconcile"
+        )
+
+        XCTAssertFalse(controller.windowShouldClose(window))
+        await fulfillment(of: [closed], timeout: 3)
+        controller.stopMonitoring()
     }
 
     func testCaptureReadyRecoveryRequiresOriginalConnectionEpoch() throws {
@@ -4566,14 +4751,44 @@ private final class MockGUIHostRuntimeSession:
         ])
     }
 
+    private var captureReadyGeometry: DisplayGeometryDTO?
+    private var nextCaptureReadyGate: (
+        entered: DispatchSemaphore,
+        release: DispatchSemaphore
+    )?
+
+    func setCaptureReadyGeometry(_ geometry: DisplayGeometryDTO?) {
+        lock.withLock { captureReadyGeometry = geometry }
+    }
+
+    func setNextCaptureReadyGate(
+        entered: DispatchSemaphore,
+        release: DispatchSemaphore
+    ) {
+        lock.withLock {
+            nextCaptureReadyGate = (entered: entered, release: release)
+        }
+    }
+
     func markLiveCaptureReady(
         captureActivationID: CanonicalUUID
     ) throws -> ProductionRuntimeCaptureReadyTransition {
-        let epoch = try lock.withLock { () throws -> UInt64 in
+        let (epoch, gate) = try lock.withLock {
+            () throws -> (
+                UInt64,
+                (entered: DispatchSemaphore, release: DispatchSemaphore)?
+            ) in
             recordedEvents.append("capture.ready")
-            return try XCTUnwrap(attachment).connectionEpoch
+            let gate = nextCaptureReadyGate
+            nextCaptureReadyGate = nil
+            return (try XCTUnwrap(attachment).connectionEpoch, gate)
         }
-        let value = try RepositoryJSONObject(members: [
+        if let gate {
+            gate.entered.signal()
+            _ = gate.release.wait(timeout: .now() + 5)
+        }
+        let geometry = lock.withLock { captureReadyGeometry }
+        var members: [RepositoryJSONMember] = [
             RepositoryJSONMember(
                 key: "captureProvenance",
                 value: .string("postCapture")
@@ -4586,7 +4801,28 @@ private final class MockGUIHostRuntimeSession:
                 key: "disposition",
                 value: .string("ready")
             ),
-        ])
+        ]
+        if let geometry {
+            members.append(contentsOf: [
+                RepositoryJSONMember(
+                    key: "geometryRevision",
+                    value: .number(.uint64(geometry.geometryRevision))
+                ),
+                RepositoryJSONMember(
+                    key: "logicalHeight",
+                    value: .number(.uint64(geometry.logicalHeight))
+                ),
+                RepositoryJSONMember(
+                    key: "logicalWidth",
+                    value: .number(.uint64(geometry.logicalWidth))
+                ),
+                RepositoryJSONMember(
+                    key: "orientation",
+                    value: .string(geometry.orientation.rawValue)
+                ),
+            ])
+        }
+        let value = try RepositoryJSONObject(members: members)
         return try ProductionRuntimeCaptureReadyTransition(
             value: value,
             expectedConnectionEpoch: epoch
@@ -5044,5 +5280,140 @@ private final class LockedCallCounter: @unchecked Sendable {
 
     func increment() {
         lock.withLock { storage += 1 }
+    }
+}
+
+private final class IdleReconcileCaptureBackend:
+    ProductionSourceCaptureBackend,
+    @unchecked Sendable
+{
+    private let lock = NSLock()
+    private var running = false
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+    var hasAudioOutput: Bool { isRunning }
+    var isRunning: Bool { lock.withLock { running } }
+    func reconfigure(
+        shouldRestart: @escaping @Sendable () -> Bool
+    ) throws -> Bool { shouldRestart() }
+    func start() throws {
+        lock.withLock {
+            running = true
+            startCount += 1
+        }
+    }
+    func stop() {
+        lock.withLock {
+            running = false
+            stopCount += 1
+        }
+    }
+}
+
+private final class IdleReconcileCaptureHarness: @unchecked Sendable {
+    let sourceID: String
+    private let width: Int
+    private let height: Int
+    private let lock = NSLock()
+    private var backends = [IdleReconcileCaptureBackend]()
+    private var frameHandlers = [
+        ProductionAVFoundationVideoSourceCatalog.FrameHandler
+    ]()
+    private var nextFrameSequence: UInt64 = 1
+    private let sampleBuffer: CMSampleBuffer
+
+    init(sourceID: String, width: Int, height: Int) throws {
+        self.sourceID = sourceID
+        self.width = width
+        self.height = height
+        self.sampleBuffer = try Self.makeSampleBuffer(
+            width: width,
+            height: height
+        )
+    }
+
+    var hasFrameHandler: Bool {
+        lock.withLock { !frameHandlers.isEmpty }
+    }
+
+    var startCount: Int {
+        lock.withLock { backends.reduce(0) { $0 + $1.startCount } }
+    }
+
+    var stopCount: Int {
+        lock.withLock { backends.reduce(0) { $0 + $1.stopCount } }
+    }
+
+    var factory: ProductionSourceCaptureCoordinator.CaptureFactory {
+        { [self] _, _, frameHandler, _ in
+            let backend = IdleReconcileCaptureBackend()
+            lock.withLock {
+                backends.append(backend)
+                frameHandlers.append(frameHandler)
+            }
+            return backend
+        }
+    }
+
+    func emit() {
+        let (handlers, sequence) = lock.withLock { () -> (
+            [ProductionAVFoundationVideoSourceCatalog.FrameHandler],
+            UInt64
+        ) in
+            let current = nextFrameSequence
+            nextFrameSequence &+= 1
+            return (frameHandlers, current)
+        }
+        let sample = AVFoundationVideoFrameSample(
+            sourceID: sourceID,
+            sourceEpoch: 7,
+            frameSequence: sequence,
+            delegateMonotonicNanoseconds: SystemMonotonicClock().now().nanoseconds,
+            presentationWidth: UInt64(width),
+            presentationHeight: UInt64(height),
+            sampleBuffer: sampleBuffer
+        )
+        for handler in handlers { handler(sample) }
+    }
+
+    private static func makeSampleBuffer(
+        width: Int,
+        height: Int
+    ) throws -> CMSampleBuffer {
+        var pixelBuffer: CVPixelBuffer?
+        guard CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            width,
+            height,
+            kCVPixelFormatType_32BGRA,
+            nil,
+            &pixelBuffer
+        ) == kCVReturnSuccess,
+        let pixelBuffer
+        else { throw NSError(domain: "IdleReconcileCaptureHarness", code: 1) }
+        var description: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: pixelBuffer,
+            formatDescriptionOut: &description
+        ) == noErr,
+        let description
+        else { throw NSError(domain: "IdleReconcileCaptureHarness", code: 2) }
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: 30),
+            presentationTimeStamp: .zero,
+            decodeTimeStamp: .invalid
+        )
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: pixelBuffer,
+            formatDescription: description,
+            sampleTiming: &timing,
+            sampleBufferOut: &sample
+        ) == noErr,
+        let sample
+        else { throw NSError(domain: "IdleReconcileCaptureHarness", code: 3) }
+        return sample
     }
 }
