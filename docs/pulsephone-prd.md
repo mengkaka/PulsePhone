@@ -890,8 +890,8 @@ mouseDown:
 edge classification & snap:
   - mouseDown 位于 visibleImageRect 外部（<= 28 pt edge hit slop）：立即判定对应方向 system edge gesture，并将 begin 点 snap 到精确 0/1。
   - mouseDown 位于 visibleImageRect 内部且距边缘 <= 18 pt：进入有界边缘意图消歧，不在 mouseDown 立即 snap 到 0/1 或切换 Indigo：
-    * 向该边缘内侧拖动 >= 6 pt 且内向位移不小于切向位移：判定为 system edge gesture（Indigo），begin 点 snap 到该边缘精确 0/1 后紧跟当前 move；
-    * 原地点击（mouseUp）、沿边/向外拖动 >= 6 pt，或静止长按 >= 140 ms：按普通屏内触摸（edge=none，Universal HID）提交，保留原始未吸附点击坐标。
+    * 总拖动位移达到 >= 6 pt 且相对候选边缘存在内向分量（`inward >= 0.5 * |parallel|`，覆盖斜向拉下控制中心/斜向底部上滑；角落并列优先上下边缘）：判定为 system edge gesture（Indigo），begin 点 snap 到该边缘精确 0/1 后紧跟当前 move；
+    * 原地点击（mouseUp）、沿边/向外拖动 >= 6 pt，或静止长按 >= 300 ms：按普通屏内触摸（edge=none，Universal HID）提交，保留原始未吸附点击坐标。
   - mouseDown 位于画面内部（距四边均 > 18 pt）：立即按普通屏内触摸（edge=none）提交，不引入额外缓冲延迟。
 
 drag/up:

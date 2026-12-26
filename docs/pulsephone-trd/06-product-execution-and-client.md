@@ -463,8 +463,8 @@ mouseDown inside visibleImageRect or 28 pt edge slop
   -> outside visibleImageRect (<= 28 pt slop): immediate edge snap/classification -> open Stream -> seq=0 begin
   -> inside visibleImageRect (> 18 pt from all edges): immediate edge=none -> open Stream -> seq=0 begin
   -> inside visibleImageRect (<= 18 pt from edge): deferred edge disambiguation
-       - inward drag >= 6 pt (inward >= |parallel|): commit edge snap + seq=0 begin + seq=1 move (Indigo)
-       - mouseUp, parallel/outward drag >= 6 pt, or 140 ms stationary hold: commit exact unsnapped edge=none (Universal HID)
+       - total drag >= 6 pt with inward component (inward >= 0.5 * |parallel|, vertical edge preferred on corner tie): commit edge snap + seq=0 begin + seq=1 move (Indigo)
+       - mouseUp, parallel/outward drag >= 6 pt, or 300 ms stationary hold: commit exact unsnapped edge=none (Universal HID)
 
 mouseDragged
   -> clamp to visibleImageRect (no edge snap) -> latest-wins move
