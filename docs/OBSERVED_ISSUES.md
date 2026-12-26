@@ -85,7 +85,7 @@
 | `OBS-059` | SDK 显式路径别名校验不一致、绑定后未检测命令目录替换 | Medium | `resolved` | `7722389`；真实副本、替换与跨安装 peer 验证通过 |
 | `OBS-060` | Live Preview Audio 将无关聚合输入当成手机音源，失败后仍显示选中 | Medium | `resolved` | `98904ef` 限定同源采集；0.2.6 (1) 隔离包普通 iPhone 与 Duo 双机听音验收通过 |
 | `OBS-061` | 非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位 | High | `resolved` | `d6d2232`/`e7c7955`；`iPad8,1` 四方向画图与 `rotate` 确认通过，集成分支 `make build` 与 `make check` 通过 |
-| `OBS-062` | Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势 | Medium | `investigating` | `8b83a21`/`39d0d6e`；集成分支 `make build && make check` 通过，待真机 Live 窗口确认撤销点击与系统边缘手势双边验收 |
+| `OBS-062` | Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势 | Medium | `resolved` | `8b83a21`/`39d0d6e`/`6940f60`/`fa6bd8a`；`iPad8,1` 贴边撤销/滑条与系统边缘手势双边真机验收及 `make check` 通过 |
 | `OBS-063` | 单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180° | Medium | `resolved` | `7842b41`/`da52890`；`iPad8,1` 180° 双向翻转自动收敛与集成分支 `39d0d6e` `make build && make check` 通过 |
 | `OBS-064` | `CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热 | Medium | `resolved` | `828d6e7`；`iPad8,1` 冷启动 CLI `rotate`、Go/Swift 断连回归与集成分支 `39d0d6e` `make build && make check` 通过 |
 
@@ -1800,18 +1800,15 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-062：Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势
 
-- 2026-12-26，`investigating`，Medium，PRD §8.4/§9.4、TRD 06 §26.2、`Fixtures/product-actions/pointer-interaction/cases.v1.json`。
-- 实测现象：在 `iPad8,1`（`1668×2388`）Procreate 竖屏中，左侧工具栏宽 `0~83 px`（`0%~4.98%`），撤销按钮（`↩`）中心位于 `x=42 px (2.52%)`、`y=1678 px (70.3%)`。在 Live 窗口（`600×949 pt` 时距左边缘 `15.1 pt`，默认 `375×537 pt` 时仅 `9.4 pt`）点击撤销按钮无任何响应（日志 `11:17:24~11:17:26` 四次点击均正常送达无报错），而在 iPad 屏幕直接点击立即生效。
-- 实测根因与 A/B 证据：`PointerInteractionController.edgeSnapPoints = 18.0` 在 `mouseDown` 阶段即把距任意边缘 `<= 18 pt` 的点强制吸附到 `0/1` 并分类为 `edge = .left/.right/.top/.bottom`，导致 `GoHelpers/internal/coredevice/backend.go` 放弃 Universal HID 改发 `IndigoDigitizerEvent` 系统边缘手势；同时 `move`/`end` 也重复执行了 18 pt 吸附。同机 A/B 对照（画布暗像素基线 `273`）：`PulsePhone tap --x 0.025 --y 0.703` 与 `--x 0.04 --y 0.703` 均立即撤销（`273 -> 0`），`--x 0.025 --y 0.740` 立即重做（`0 -> 273`）；而模拟吸附后的 `--x 0 --y 0.703` 无任何效果（`273 -> 273`）。
-- 修复与局部验证：合同 `8b83a21`、`6940f60`（PRD §9.4、TRD 06 §26.2），实现画面内 `<= 18 pt` 边缘区的有界意图消歧（`PointerInteractionController.beginGesture/moveGesture/endGesture/commitPendingNormalTouch` + `ProductionGUIHost` 300 ms 长按提交）：画外 `<= 28 pt` slop 仍立即触发系统边缘手势；画面内距四边 `> 18 pt` 保持零延迟普通触控；画面内 `<= 18 pt` 在总拖动 `>= 6 pt` 且存在内向分量（`inward >= 0.5 * |parallel|`，覆盖斜向控制中心与斜向底部上滑，角落并列优先上下边缘）时提交 Indigo 边缘手势并吸附 `begin` 至 `0/1`，原地点击、沿边/向外拖拽 `>= 6 pt` 或静止长按 `>= 300 ms` 均按原始未吸附坐标提交 Universal HID 普通触控；`move`/`end` 不再做边缘吸附。实测 `iPad8,1` Procreate 贴边撤销/滑条已验收通过，同机 Indigo 探针确认 Procreate 开启 Edge Protect 需从顶/底边缘连滑两次（首滑显示灰色指示条、次滑拉出控制中心/回桌面），并修复首版 45° 斜向拖入 `hypot >= 6` 误落 `edge=none` 及 140 ms 长按过短问题。
-- 关闭条件：在真机 Live 窗口确认 Procreate 撤销按钮点击、侧边滑条与系统边缘手势（如底部上滑回桌面/多任务）双边通过。
-- 唯一下一动作：等待 owner 在最新开发包 Live 窗口完成真机双边验收后关闭本条。
+- 2026-12-26，`resolved`，Medium，PRD §8.4/§9.4、TRD 06 §26.2、`Fixtures/product-actions/pointer-interaction/cases.v1.json`。
+- 根因：`PointerInteractionController.edgeSnapPoints = 18.0` 在 `mouseDown` 阶段即把画面内距任意边缘 `<= 18 pt` 的点击强制吸附到 `0/1` 并分类为系统边缘手势（改走 `IndigoDigitizerEvent`），导致紧贴屏幕四边的按钮与滑条（如 `iPad8,1` Procreate 撤销按钮 `x=2.52%`、左侧笔刷滑条）点击无响应；同时 `move`/`end` 也重复执行了 18 pt 吸附。
+- 修复与验证：合同 `8b83a21`、`6940f60`（PRD §9.4、TRD 06 §26.2），实现 `39d0d6e`、`fa6bd8a`：画外 `<= 28 pt` slop 仍立即触发系统边缘手势；画面内距四边 `> 18 pt` 保持零延迟普通触控；画面内 `<= 18 pt` 在总拖动 `>= 6 pt` 且存在内向分量（`inward >= 0.5 * |parallel|`，覆盖斜向拉下控制中心与斜向底部上滑，角落并列优先上下边缘）时提交 Indigo 边缘手势并吸附 `begin` 至 `0/1`，原地点击、沿边/向外拖拽 `>= 6 pt` 或静止长按 `>= 300 ms` 均按原始未吸附精确坐标提交 Universal HID 普通触控；`move`/`end` 不再做边缘吸附。开发包 `8e5670c2be2a…` 在 `iPad8,1` 由 owner 确认 Procreate 贴边撤销/滑条与系统边缘手势均双边通过；集成分支 `fa6bd8a` 完整 `make build && make check` 通过（0 失败，10 项条件性测试跳过；本机 `build/observations/obs062-final/check.log` SHA-256 `ad8ded7abc8e87c03566b2e1441ef60a3ffcf7cf19c0564ed8dbbc82c9247c7a`）。
 
 ## OBS-063：单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180°
 
 - 2026-12-26，`resolved`，Medium，PRD §8.4、TRD 06 §26.1/§26.2/§27.1.4。
 - 根因：1）AVFoundation `CMSampleBuffer` 在 180° 翻转前后宽高完全相同（如 `1200×1718` 或 `1718×1200`），`ProductionVideoSession` 不推进 `formatRevision`，`ProductionGUIHost.applyVideoPresentation()` 不触发 `displayGeometry` 刷新；2）单内建屏设备为保障首触延迟（TRD 06 §26.1），`GoHelpers/internal/coredevice/touch_target.go` 在 `builtInCount == 1` 时走 `mainTouchscreen` 快路径不读取 `getdisplayinfo`，Runtime `StreamOpen` 仅核对缓存的 `currentGeometry`，使过期方向一直保留。
-- 修复与验证：合同 `7842b41`（TRD 06 §27.1.4），实现 `da52890` 并将空闲低频复核节拍由 1.5 s 优化至 0.35 s 且在手势结束时重置计时（连续操作零打扰，物理 180° 翻转后约 0.35 s 内自动收敛）：`ProductionGUIHostWindowController` 在 Live 活跃且空闲（无活跃手势、无旋转、无 live resize、视频在线）时静默复用同一 `captureActivationID` 复核 actual display geometry；几何未变零 UI 扰动，方向变更时原子采纳新 `geometryRevision` 并同步 model/video binding/interaction view。Swift 定向回归（`testCaptureReadyAdoptionHandlesSameAspect180DegreeFlipsWithoutVideoFormatChange`、`testIdleGeometryReconcileEligibilityRespectsActiveGestureRotateAndResize`）通过；开发包（`4c135564c9c3…`）在 `iPad8,1` 实测 `formatRevision=1 (1200×1718)` 全程不变下，外部 180° 翻转 `portrait → portraitUpsideDown → portrait` 自动采纳 `geometryRevision 1 → 2 → 3`。批次集成分支 `39d0d6e` 完整 `make build && make check` 通过（`build/observations/obs062-064/check.log` SHA-256 `03906ecce1cc0678f35d76cf09c30335646790ef98f73351ce370e8bf4342f37`，0 失败，10 项条件性测试跳过）。
+- 修复与验证：合同 `7842b41`（TRD 06 §27.1.4），实现 `da52890`、`fa6bd8a`：`ProductionGUIHostWindowController` 在 Live 活跃且空闲（无活跃手势、无旋转、无 live resize、视频在线）时按 `0.35 s` 节拍（手势结束时重置，连续操作零打扰）及窗口激活时静默复用同一 `captureActivationID` 复核 actual display geometry；几何未变零 UI 扰动，方向变更时原子采纳新 `geometryRevision` 并同步 model/video binding/interaction view。Swift 定向回归、开发包在 `iPad8,1` 的 180° 双向翻转自动收敛（`geometryRevision 1 → 2 → 3`）及 owner 0.35 s 翻转同步复测均通过；集成分支 `fa6bd8a` 完整 `make build && make check` 通过（`build/observations/obs062-final/check.log` SHA-256 `ad8ded7abc8e87c03566b2e1441ef60a3ffcf7cf19c0564ed8dbbc82c9247c7a`）。
 
 ## OBS-064：`CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热
 
