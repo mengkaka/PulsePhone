@@ -41,7 +41,7 @@ deferred -> ready -> verifying
 
 | ID | 暂缓验证 | 范围 | 状态 | 激活条件 |
 | --- | --- | --- | --- | --- |
-| `DV-001` | Apple notarization与外部分发凭据 | Optional High-Assurance / external distribution | `verified` | 0.2.6 build 1 已通过签名、公证、staple、Gatekeeper、归档、全局安装与 GitHub 下载一致性验证；未来candidate须重新验证 |
+| `DV-001` | Apple notarization与外部分发凭据 | Optional High-Assurance / external distribution | `verified` | 0.2.7 build 1 已通过签名、公证、staple、Gatekeeper、归档、全局安装、`iPad8,1` 正式包验收与 GitHub 下载一致性验证；未来candidate须重新验证 |
 | `DV-002` | clean macOS、可搬移安装与无开发环境运行 | Optional High-Assurance | `deferred` | 提供可重置clean macOS 14 arm64主机或VM |
 | `DV-003` | 两台并发USB iPhone与错目标安全矩阵 | Optional High-Assurance / target safety extension | `deferred` | 至少两台设备可稳定同时连接并允许执行受控多设备场景 |
 | `DV-004` | legacy、iOS 17.x与broad OS exact-build矩阵 | Optional High-Assurance / compatibility extension | `deferred` | 对应设备在执行窗口可用；broad claim具备固定lower/intermediate/upper slots |
@@ -60,7 +60,7 @@ deferred -> ready -> verifying
 | `DV-017` | Go helper 迁移的能力与外部分发闭环 | Python-to-Go P0/P1 package closure | `deferred` | 提供受控签名IPA/profile、legacy/modern设备、personalized资产/TSS窗口、实体reconnect与外部分发环境 |
 | `DV-018` | 0.2.4全局生产包在iOS18.7.8的前台覆盖安装与Lock补验 | Exact candidate device acceptance | `deferred` | 00008101-000928EC3E38001E重新出现在USB列表且可运行ENV Probe |
 | `DV-019` | 高位ECID设备在正式包上的`device prepare` | Extended device validation | `deferred` | 提供一台`UniqueChipID`高位（无符号值不小于2^63）的iOS 17+ USB设备 |
-| `DV-020` | iPad目标兼容矩阵：`iPadOS 14–16` legacy route、其余 iPad 机型与正式签名候选包复验 | Target compatibility / device class extension | `deferred` | `iPad8,1`（iPadOS `26.7.3`）modern route 开发包矩阵已闭环；剩余范围需提供 iPadOS 14–16 iPad 或正式签名发布候选包 |
+| `DV-020` | iPad目标兼容矩阵：`iPadOS 14–16` legacy route 与其余未测 iPad 机型 | Target compatibility / device class extension | `deferred` | `iPad8,1`（iPadOS `26.7.3`）modern route 开发包全矩阵及 `0.2.7 (1)` 正式签名公证包验收均已通过；剩余范围需提供 iPadOS 14–16 或其他机型 iPad |
 | `DV-021` | Duo 折叠外屏与切屏后 Live 边缘手势 | Extended device validation | `verified` | 2026-12-24，用户确认同一 Live 内展开、折叠、再展开及普通触控均通过 |
 
 ## 4. 暂缓项
@@ -86,6 +86,9 @@ deferred -> ready -> verifying
 
 - 2026-12-24 外部分发复验：`v0.2.6` build 1，source `014b9c22457b675485962658284a89e4d933d60f`，macOS arm64，ZIP SHA-256 `20af08ae58b4fb3f8a983ffd68beb7125cac170ab507fc8cc6af64ee36edb384`，Apple submission `5305fc89-a7ea-4077-8b87-286380b1ed29` Accepted。4 个 Developer ID 签名、时间戳、hardened runtime、staple、Gatekeeper 通过；解压包和全局安装各 140 个节点的内容与权限均匹配签名 staging。GitHub Latest、远端 tag 指向和附件摘要已核对；回下载 ZIP 及 `.sha256` 与本地逐字节一致。
 - 同一源码 `make build`、`make check` 通过（Swift 主轮 1138 通过、10 跳过，另 29 通过）。主轮含测试包 44 项入口。正式候选与签名归档分别验证 37 条 CLI 路由、6 个帮助入口和独立 Runtime health，不重复执行日志清理。签名归档补验主轮跳过的 5 项 SDK 安装测试及 Runtime health；全局安装与归档均通过 Swift Demo 发现设备，安装未终止进程。4 项独占真机测试未运行，双机听音见 OBS-060，非正式包真机控制验证。证据：`build/evidence/release-0.2.6-build1/` 中的 `check.log`、`preflight.json`、`notary.json`、`result.json`、`archive-validation.log`、`signed-sdk.log`、`installed-validation.log`、`github.json`、`download/`。
+
+- 2026-12-26 外部分发复验：`v0.2.7` build 1，source `4b307d443450bb99bf675befdd95303085cf232d`，macOS arm64，ZIP SHA-256 `0b3a306cac5cbcc0b3f38c0b20a2edfe358505f59b9e9a5f22f97e7e83928652`，Apple submission `4296191a-f5b6-4d3d-a91e-3e47098002c6` Accepted。4 个 Developer ID 签名、时间戳、hardened runtime、staple、Gatekeeper 通过；解压包与全局安装 `~/Applications/PulsePhone.app` 各 140 个节点的内容与权限均与 staging 逐字节一致。GitHub Latest（`v0.2.7`）回下载 ZIP 及 `.sha256` 与本地逐字节一致。
+- 同一源码 `make build` 与 `make check` 0 失败通过（`check.log` SHA-256 `3b01b2c4f19ff70c1c164e581a5e67660e930a25db4dbf016e187087ac5134aa`）；签名归档补验 5 项 `SDKInstallationTests` 及独立 Runtime health 通过。本机全局安装的 `0.2.7 (1)` 在 `iPad8,1`（iPadOS `26.7.3` build `23H131`）完成无 `--udid` 默认选中冒烟（`version`/`devices`/`device info`/`status`/`device prepare`/`screenshot`/`text cursor`/`live`）以及 owner 正式包 Live 人工验收（点触/边缘手势、Audio Preview、Rotate 及开启系统输入监控后的 Keyboard Capture 全部通过）。证据：`build/evidence/release-0.2.7-build1/` 中的 `build.log`、`check.log`、`package.json`、`result.json`、`notary.json`、`archive-validation.log`、`signed-sdk.log`、`signed-runtime-health.log`、`install.json`、`installed-validation.log`、`ipad-*.json`、`github.json`、`download/`。
 
 ### DV-002 clean macOS、可搬移安装与无开发环境运行
 
@@ -302,18 +305,14 @@ Default Product Delivery的上一阶段实施台账已经封存。本文所有�
 
 - 状态：`deferred`（`iPad8,1` / iPadOS `26.7.3` modern route 核心矩阵已于 2026-12-26 在开发包上实测通过，剩余未覆盖场景继续保持 `deferred`）。
 - 合同引用：PRD §6.3、§7.3；TRD 01 §3.1、§7.2；`deviceListResult.v1` 与 `target.v1`。
-- 已完成精确范围（2026-12-26，`iPad8,1` / iPad Pro 11-inch / iPadOS `26.7.3` build `23H131`，开发包 `49227fe` → `646b700`，证据位于 `build/observations/dv020-ipad-step{1,2,3,4}/`）：
-  - 发现与默认目标：`devices --json`（`deviceClass: "iPad"`、无 `supported` 字段）、仅连 iPad 时省略 `--udid` 默认选中（`device info`、`status`、`screenshot`、`stop`）及 `iPhone` 优先于 `iPad` 自动化单测均通过；
-  - 能力准备与应用管理：`device prepare`（5 项 CoreDevice 能力全部 `available`）、`developer-image list & check`、`apps`（87 项）、`launch`（系统 App 备忘录含 `--env`）、签名测试包 `DV020Dummy`（`com.mkx.pulsephone.dv020dummy`）的 `.app`/`.ipa` 正向 `install` + `apps` + `uninstall` 闭环，以及非法 IPA / 不存在 bundle 的负向拒绝均通过；
-  - 画面、元素、触控与方向：横/竖屏 `screenshot`（含 Live 共存与工具栏截图）、`element snapshot`、Live 投屏与四方向触控/边缘手势消歧/180° 翻转同步（`OBS-061`～`OBS-064`）、CLI `tap`/`drag`/`swipe`/`rotate`、USB 物理拔插重连、Live 音频预览（48 kHz 2ch Int16 interleaved，播放态实测 Mac 正常出声）均通过；
-  - 按键与文本：`button home`/`app-switcher`/`lock`/`volume-up`/`volume-down`/`mute`、`Software Keyboard` 切换、连续 `type --text`（ASCII + 中文无粘贴弹窗）、`text key`、`text cursor`（含修复 `OBS-065` 后的 `left`/`right`/`--select` 实机复验）、`text input-source next`、`text clear`、`diagnostics start/stop`、`trace start/stop`、`logs prune/clear` 与空闲 `stop` 清理均通过；
-  - 暴露的 6 项问题（`OBS-061`～`OBS-066`）已全部修复并关闭。
+- 已完成精确范围（2026-12-26，`iPad8,1` / iPad Pro 11-inch / iPadOS `26.7.3` build `23H131`）：
+  - **开发包完整矩阵**（`49227fe` → `646b700`，证据位于 `build/observations/dv020-ipad-step{1,2,3,4}/`）：发现与默认目标（含仅连 iPad 省略 `--udid` 及 `iPhone` 优先于 `iPad` 单测）、`device prepare`（5 项能力 `available`）、`developer-image list & check`、`apps`（87 项）、`launch`（含 `--env`）、签名测试包 `DV020Dummy`（`com.mkx.pulsephone.dv020dummy`）的 `.app`/`.ipa` 正向 `install` + `apps` + `uninstall` 及负向拒绝、横/竖屏 `screenshot`（含 Live 共存与工具栏截图）、`element snapshot`、Live 投屏与四方向触控/边缘手势消歧/180° 翻转同步（`OBS-061`～`OBS-064`）、CLI `tap`/`drag`/`swipe`/`rotate`、USB 物理拔插重连、Live 音频预览（48 kHz 2ch Int16 interleaved）、`button home`/`app-switcher`/`lock`/`volume-up`/`volume-down`/`mute`、`Software Keyboard` 切换、连续 `type --text`、`text key`、`text cursor`（含 `OBS-065` 修复复验）、`text input-source next`、`text clear`、`diagnostics`/`trace`/`logs` 与空闲 `stop` 均通过；暴露的 6 项问题（`OBS-061`～`OBS-066`）已全部关闭；
+  - **正式签名公证包复验**（`v0.2.7` build 1，`4b307d4`，`~/Applications/PulsePhone.app`，ZIP SHA-256 `0b3a306cac5cbcc0b3f38c0b20a2edfe358505f59b9e9a5f22f97e7e83928652`）：全局 CLI 无 `--udid` 自动选中 `iPad8,1` 冒烟（`version`/`devices`/`device info`/`status`/`device prepare`/`screenshot`/`text cursor`/`live`）通过；owner 确认正式签名包 Live 窗口点触/边缘手势、Audio Preview、Rotate 及开启系统输入监控后的 **Keyboard Capture** 全部通过。
 - 剩余未验证边界（`notTested`，继续保留本条为 `deferred`）：
   1. `iPadOS 14–16` legacy route（缺少旧系统 iPad 设备）；
   2. 其他未测 iPad 型号 / 屏幕方向规格；
-  3. 正式签名公证发布候选包上的 iPad 复验（含正式 Developer ID 身份下的 `Keyboard Capture` Input Monitoring 物理键盘转发，因 ad-hoc 开发包不共享正式 TCC 授权）；
-  4. `performance evidence schema` 与 `ReleaseCandidateInput.configuration.v1.json` 仍固定为 `iPhone`（暂不影响默认交付，仅在启用高保障性能矩阵时扩展）。
-- 恢复条件/步骤：打正式签发/公证发布候选包时在 `iPad8,1` 补跑正式包冒烟与 `Keyboard Capture` 复验；获取 iPadOS 14–16 或其他机型 iPad 时补跑 legacy/多机型矩阵，按结果更新精确验证范围，失败则建 OBS。
+  3. `performance evidence schema` 与 `ReleaseCandidateInput.configuration.v1.json` 仍固定为 `iPhone`（暂不影响默认交付，仅在启用高保障性能矩阵时扩展）。
+- 恢复条件/步骤：获取 iPadOS 14–16 或其他机型 iPad 时补跑 legacy/多机型矩阵，按结果更新精确验证范围，失败则建 OBS。
 
 ### DV-021 Duo 折叠外屏与切屏后 Live 边缘手势
 
