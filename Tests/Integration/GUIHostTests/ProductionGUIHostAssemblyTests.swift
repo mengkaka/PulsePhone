@@ -2177,6 +2177,181 @@ final class ProductionGUIHostAssemblyTests: XCTestCase {
         )
     }
 
+    func testCaptureReadyAdoptionHandlesSameAspect180DegreeFlipsWithoutVideoFormatChange() throws {
+        let cases: [(
+            width: UInt64,
+            height: UInt64,
+            sampleW: UInt64,
+            sampleH: UInt64,
+            initial: DisplayOrientationDTO,
+            flipped: DisplayOrientationDTO
+        )] = [
+            (1_668, 2_388, 1_200, 1_718, .portrait, .portraitUpsideDown),
+            (2_388, 1_668, 1_718, 1_200, .landscapeLeft, .landscapeRight),
+            (2_532, 1_170, 1_920, 886, .landscapeRight, .landscapeLeft),
+        ]
+        for entry in cases {
+            let target = try CanonicalUDID(
+                canonicalString: "OBS063-180-FLIP-\(entry.initial.rawValue.uppercased())"
+            )
+            let initialGeometry = try DisplayGeometryDTO(
+                connectionEpoch: 3,
+                geometryRevision: 1,
+                logicalHeight: entry.height,
+                logicalWidth: entry.width,
+                orientation: entry.initial
+            )
+            let flippedGeometry = try DisplayGeometryDTO(
+                connectionEpoch: 3,
+                geometryRevision: 2,
+                logicalHeight: entry.height,
+                logicalWidth: entry.width,
+                orientation: entry.flipped
+            )
+            let sample = try LiveSamplePresentationFormat(
+                sourceEpoch: 1,
+                width: entry.sampleW,
+                height: entry.sampleH,
+                formatRevision: 1
+            )
+            let collector = ProductionVideoObservationCollector(
+                binding: VideoBindingIdentity(
+                    canonicalUDID: target,
+                    connectionEpoch: 3,
+                    sourceID: String(repeating: "b", count: 64),
+                    sourceEpoch: 1,
+                    geometryRevision: 1
+                ),
+                sourceWidth: entry.sampleW,
+                sourceHeight: entry.sampleH
+            )
+            var liveModel = try LiveWindowModel(
+                identityPlaceholder: IdentityPlaceholder(
+                    deviceName: "Test Device",
+                    canonicalUDID: target
+                ),
+                screenVisibleFrame: LiveWindowRect(
+                    x: 0,
+                    y: 0,
+                    width: 1_440,
+                    height: 900
+                )
+            )
+            try liveModel.setControlAvailable(connectionEpoch: 3)
+            try liveModel.updateSamplePresentation(sample)
+            try liveModel.updateRuntimeGeometry(initialGeometry)
+            XCTAssertEqual(liveModel.runtimeGeometry?.orientation, entry.initial)
+
+            // Same-aspect 180-degree flip: video formatRevision stays 1,
+            // idle captureReady refresh returns revision 2 with flipped orientation.
+            let adoption = try XCTUnwrap(
+                ProductionCaptureReadyGeometryAdoption.prepare(
+                    geometry: flippedGeometry,
+                    attachmentConnectionEpoch: 3,
+                    captureReadyConnectionEpoch: 3,
+                    videoBinding: collector.bindingIdentity,
+                    liveModel: liveModel,
+                    pointerController: PointerInteractionController(),
+                    rebindVideo: { collector.rebindGeometry($0) }
+                )
+            )
+            XCTAssertEqual(adoption.liveModel.runtimeGeometry, flippedGeometry)
+            XCTAssertEqual(collector.bindingIdentity.geometryRevision, 2)
+            XCTAssertTrue(adoption.liveModel.coordinateInputEnabled)
+
+            var pointer = adoption.pointerController
+            let frame = try pointer.begin(
+                at: PointerViewPoint(x: 50, y: 50),
+                visibleImageRect: PointerVisibleImageRect(
+                    x: 0,
+                    y: 0,
+                    width: 100,
+                    height: 100
+                ),
+                geometry: try XCTUnwrap(adoption.liveModel.runtimeGeometry)
+            )
+            XCTAssertEqual(frame.expectedGeometry.expectedGeometryRevision, 2)
+        }
+    }
+
+    func testIdleGeometryReconcileEligibilityRespectsActiveGestureRotateAndResize() {
+        XCTAssertTrue(
+            ProductionGUIHostWindowController.canRunIdleGeometryReconcile(
+                captureReadyCommitted: true,
+                captureGenerationTransitionInFlight: false,
+                idleGeometryReconcileInFlight: false,
+                hasActivationID: true,
+                hasRuntimeSession: true,
+                hasLiveVideo: true,
+                coordinateInputEnabled: true,
+                pointerActive: false,
+                hasPendingRotate: false,
+                hasLiveResize: false,
+                shapePending: false
+            )
+        )
+        XCTAssertFalse(
+            ProductionGUIHostWindowController.canRunIdleGeometryReconcile(
+                captureReadyCommitted: true,
+                captureGenerationTransitionInFlight: false,
+                idleGeometryReconcileInFlight: false,
+                hasActivationID: true,
+                hasRuntimeSession: true,
+                hasLiveVideo: true,
+                coordinateInputEnabled: true,
+                pointerActive: true,
+                hasPendingRotate: false,
+                hasLiveResize: false,
+                shapePending: false
+            )
+        )
+        XCTAssertFalse(
+            ProductionGUIHostWindowController.canRunIdleGeometryReconcile(
+                captureReadyCommitted: true,
+                captureGenerationTransitionInFlight: false,
+                idleGeometryReconcileInFlight: false,
+                hasActivationID: true,
+                hasRuntimeSession: true,
+                hasLiveVideo: true,
+                coordinateInputEnabled: true,
+                pointerActive: false,
+                hasPendingRotate: true,
+                hasLiveResize: false,
+                shapePending: false
+            )
+        )
+        XCTAssertFalse(
+            ProductionGUIHostWindowController.canRunIdleGeometryReconcile(
+                captureReadyCommitted: true,
+                captureGenerationTransitionInFlight: false,
+                idleGeometryReconcileInFlight: false,
+                hasActivationID: true,
+                hasRuntimeSession: true,
+                hasLiveVideo: true,
+                coordinateInputEnabled: true,
+                pointerActive: false,
+                hasPendingRotate: false,
+                hasLiveResize: true,
+                shapePending: false
+            )
+        )
+        XCTAssertFalse(
+            ProductionGUIHostWindowController.canRunIdleGeometryReconcile(
+                captureReadyCommitted: false,
+                captureGenerationTransitionInFlight: false,
+                idleGeometryReconcileInFlight: false,
+                hasActivationID: true,
+                hasRuntimeSession: true,
+                hasLiveVideo: true,
+                coordinateInputEnabled: true,
+                pointerActive: false,
+                hasPendingRotate: false,
+                hasLiveResize: false,
+                shapePending: false
+            )
+        )
+    }
+
     func testCaptureReadyRecoveryRequiresOriginalConnectionEpoch() throws {
         let target = try CanonicalUDID(canonicalString: "M2031-CAPTURE-RECOVERY")
         let attachment = try LiveAttachment(

@@ -94,6 +94,7 @@ public final class ProductionGUIHostWindowController:
         qos: .userInitiated
     )
     private let runtimeRetryDelaysNanoseconds: [UInt64]
+    private let idleGeometryReconcileInterval: TimeInterval?
     private let runtimeSessionFactory: RuntimeSessionFactory
     private let sourceTargetSnapshotProvider: SourceTargetSnapshotProvider
     private let toolbarRepositoryRoot: URL?
@@ -265,6 +266,7 @@ public final class ProductionGUIHostWindowController:
             2_000_000_000,
             5_000_000_000,
         ]
+        self.idleGeometryReconcileInterval = 1.5
         self.toolbarRepositoryRoot = Bundle.main.resourceURL
         self.presentsWindows = true
         self.windowIsKey = nil
@@ -294,6 +296,7 @@ public final class ProductionGUIHostWindowController:
         sourceTargetSnapshotProvider: @escaping SourceTargetSnapshotProvider =
             ProductionGUIHostWindowController.productionSourceTargetSnapshot,
         runtimeRetryDelaysNanoseconds: [UInt64] = [],
+        idleGeometryReconcileInterval: TimeInterval? = nil,
         toolbarRepositoryRoot: URL? = Bundle.main.resourceURL,
         presentsWindows: Bool = false,
         applicationIsActive: (() -> Bool)? = nil,
@@ -313,6 +316,7 @@ public final class ProductionGUIHostWindowController:
         self.screenshotSavePresenter = screenshotSavePresenter
         self.sourceTargetSnapshotProvider = sourceTargetSnapshotProvider
         self.runtimeRetryDelaysNanoseconds = runtimeRetryDelaysNanoseconds
+        self.idleGeometryReconcileInterval = idleGeometryReconcileInterval
         self.toolbarRepositoryRoot = toolbarRepositoryRoot
         self.presentsWindows = presentsWindows
         self.windowIsKey = windowIsKey
@@ -859,6 +863,7 @@ public final class ProductionGUIHostWindowController:
         else { return }
         clearPendingLiveResize(in: state)
         cancelLiveResizeVideoTransition(in: state)
+        stopIdleGeometryReconcile(in: state)
         state.liveResizeStartFrame = window.frame
         state.liveResizeTransaction = makeLiveResizeTransaction(
             in: state,
@@ -1005,6 +1010,7 @@ public final class ProductionGUIHostWindowController:
         guard let state = state(from: notification) else { return }
         clearPendingLiveResize(in: state)
         cancelLiveResizeVideoTransition(in: state)
+        stopIdleGeometryReconcile(in: state)
         _ = state.liveModel.windowWillEnterFullscreen()
     }
 
@@ -1020,6 +1026,7 @@ public final class ProductionGUIHostWindowController:
         guard let state = state(from: notification) else { return }
         clearPendingLiveResize(in: state)
         cancelLiveResizeVideoTransition(in: state)
+        stopIdleGeometryReconcile(in: state)
         _ = state.liveModel.windowWillExitFullscreen()
     }
 
@@ -1037,6 +1044,7 @@ public final class ProductionGUIHostWindowController:
               let state = windows[identifier]
         else { return }
         reevaluateKeyboardCapture(in: state)
+        triggerImmediateIdleGeometryReconcileIfEligible(in: state)
     }
 
     @MainActor
@@ -1066,6 +1074,7 @@ public final class ProductionGUIHostWindowController:
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.dropKeyboardCaptureForClose(state)
+                self.stopIdleGeometryReconcile(in: state)
                 self.stopAutomaticProbe(state)
                 self.stopPreview(state)
                 self.stopBoundVideo(
@@ -4685,6 +4694,186 @@ public final class ProductionGUIHostWindowController:
                             session: session,
                             state: current
                         )
+                    } else if geometryReady, current.captureReadyCommitted {
+                        self.scheduleIdleGeometryReconcile(in: current)
+                    }
+                }
+            }
+        }
+    }
+
+    static func canRunIdleGeometryReconcile(
+        captureReadyCommitted: Bool,
+        captureGenerationTransitionInFlight: Bool,
+        idleGeometryReconcileInFlight: Bool,
+        hasActivationID: Bool,
+        hasRuntimeSession: Bool,
+        hasLiveVideo: Bool,
+        coordinateInputEnabled: Bool,
+        pointerActive: Bool,
+        hasPendingRotate: Bool,
+        hasLiveResize: Bool,
+        shapePending: Bool
+    ) -> Bool {
+        captureReadyCommitted
+            && !captureGenerationTransitionInFlight
+            && !idleGeometryReconcileInFlight
+            && hasActivationID
+            && hasRuntimeSession
+            && hasLiveVideo
+            && coordinateInputEnabled
+            && !pointerActive
+            && !hasPendingRotate
+            && !hasLiveResize
+            && !shapePending
+    }
+
+    @MainActor
+    private func isIdleGeometryReconcileEligible(
+        in state: ProductionGUIHostWindowState
+    ) -> Bool {
+        let hasLiveVideo: Bool
+        if case .live = state.liveModel.videoAvailability {
+            hasLiveVideo = true
+        } else {
+            hasLiveVideo = false
+        }
+        let pointerActive = state.pointerGestureInProgress
+            || state.pointerStream != nil
+            || state.pointerStreamOpening
+            || !state.pointerInteractionQueue.isEmpty
+        return Self.canRunIdleGeometryReconcile(
+            captureReadyCommitted: state.captureReadyCommitted,
+            captureGenerationTransitionInFlight:
+                state.captureGenerationTransitionInFlight,
+            idleGeometryReconcileInFlight: state.idleGeometryReconcileInFlight,
+            hasActivationID: state.captureReadyActivationID != nil,
+            hasRuntimeSession: state.runtimeSession != nil,
+            hasLiveVideo: hasLiveVideo,
+            coordinateInputEnabled: state.liveModel.coordinateInputEnabled,
+            pointerActive: pointerActive,
+            hasPendingRotate: !state.pendingRotateActionIDs.isEmpty,
+            hasLiveResize: state.liveResizeTransaction != nil,
+            shapePending: state.shapePending
+        )
+    }
+
+    @MainActor
+    private func stopIdleGeometryReconcile(
+        in state: ProductionGUIHostWindowState
+    ) {
+        state.idleGeometryReconcileWorkItem?.cancel()
+        state.idleGeometryReconcileWorkItem = nil
+        state.idleGeometryReconcileToken = nil
+        state.idleGeometryReconcileInFlight = false
+    }
+
+    @MainActor
+    private func scheduleIdleGeometryReconcile(
+        in state: ProductionGUIHostWindowState
+    ) {
+        state.idleGeometryReconcileWorkItem?.cancel()
+        state.idleGeometryReconcileWorkItem = nil
+        guard let interval = idleGeometryReconcileInterval,
+              interval > 0,
+              state.closeLifecycle.acceptsWork,
+              state.captureReadyCommitted,
+              state.captureReadyActivationID != nil,
+              state.runtimeSession != nil,
+              case .live = state.liveModel.videoAvailability
+        else {
+            state.idleGeometryReconcileToken = nil
+            return
+        }
+        let token = UUID()
+        let windowID = state.windowID
+        state.idleGeometryReconcileToken = token
+        let workItem = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.runIdleGeometryReconcile(token: token, windowID: windowID)
+            }
+        }
+        state.idleGeometryReconcileWorkItem = workItem
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + interval,
+            execute: workItem
+        )
+    }
+
+    @MainActor
+    private func triggerImmediateIdleGeometryReconcileIfEligible(
+        in state: ProductionGUIHostWindowState
+    ) {
+        guard let interval = idleGeometryReconcileInterval,
+              interval > 0,
+              state.closeLifecycle.acceptsWork,
+              isIdleGeometryReconcileEligible(in: state)
+        else { return }
+        state.idleGeometryReconcileWorkItem?.cancel()
+        state.idleGeometryReconcileWorkItem = nil
+        let token = UUID()
+        state.idleGeometryReconcileToken = token
+        performIdleGeometryReconcile(in: state, token: token)
+    }
+
+    @MainActor
+    private func runIdleGeometryReconcile(
+        token: UUID,
+        windowID: String
+    ) {
+        guard let state = windows[windowID],
+              state.idleGeometryReconcileToken == token,
+              state.closeLifecycle.acceptsWork
+        else { return }
+        state.idleGeometryReconcileWorkItem = nil
+        guard isIdleGeometryReconcileEligible(in: state) else {
+            scheduleIdleGeometryReconcile(in: state)
+            return
+        }
+        performIdleGeometryReconcile(in: state, token: token)
+    }
+
+    @MainActor
+    private func performIdleGeometryReconcile(
+        in state: ProductionGUIHostWindowState,
+        token: UUID
+    ) {
+        guard let activationID = state.captureReadyActivationID,
+              let session = state.runtimeSession
+        else {
+            scheduleIdleGeometryReconcile(in: state)
+            return
+        }
+        let videoToken = state.boundVideoToken ?? state.videoBindingToken
+        let windowID = state.windowID
+        state.idleGeometryReconcileInFlight = true
+        runtimeQueue.async { [weak self] in
+            let transition = try? session.markLiveCaptureReady(
+                captureActivationID: activationID
+            )
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          let current = self.windows[windowID],
+                          current.idleGeometryReconcileToken == token,
+                          current.closeLifecycle.acceptsWork
+                    else { return }
+                    current.idleGeometryReconcileInFlight = false
+                    defer { self.scheduleIdleGeometryReconcile(in: current) }
+                    guard current.runtimeSession === session,
+                          current.captureReadyActivationID == activationID,
+                          (current.boundVideoToken ?? current.videoBindingToken)
+                            == videoToken,
+                          !current.captureGenerationTransitionInFlight,
+                          !current.shapePending,
+                          current.pendingRotateActionIDs.isEmpty,
+                          current.liveResizeTransaction == nil,
+                          let geometry = transition?.geometry,
+                          geometry != current.liveModel.runtimeGeometry
+                    else { return }
+                    if self.adoptCaptureReadyGeometry(geometry, in: current) {
+                        current.liveModel.reconcilePointerAvailability()
+                        self.refreshAvailabilityOverlay(in: current)
                     }
                 }
             }
@@ -4727,6 +4916,9 @@ public final class ProductionGUIHostWindowController:
         Self.pointerLatencyLogger.notice(
             "stage=captureGeometryAdopted connectionEpoch=\(geometry.connectionEpoch, privacy: .public) geometryRevision=\(geometry.geometryRevision, privacy: .public) orientation=\(geometry.orientation.rawValue, privacy: .public)"
         )
+        if state.captureReadyCommitted {
+            scheduleIdleGeometryReconcile(in: state)
+        }
         return true
     }
 
@@ -5062,6 +5254,7 @@ public final class ProductionGUIHostWindowController:
     ) {
         clearPendingLiveResize(in: state)
         cancelLiveResizeVideoTransition(in: state)
+        stopIdleGeometryReconcile(in: state)
         state.videoBindingInFlight = false
         state.videoBindingToken = nil
         state.boundVideoToken = nil
@@ -5143,6 +5336,7 @@ public final class ProductionGUIHostWindowController:
     private func resetCaptureActivation(
         in state: ProductionGUIHostWindowState
     ) {
+        stopIdleGeometryReconcile(in: state)
         state.captureReadyActivationID = nil
         state.captureReadyCommitted = false
         state.captureReadyConnectionEpoch = nil
@@ -6179,6 +6373,9 @@ private final class ProductionGUIHostWindowState {
     var awaitingLiveResizePresentation = false
     var scheduledLiveResizeSequence: UInt64?
     var settlingLiveResizeSequence: UInt64?
+    var idleGeometryReconcileWorkItem: DispatchWorkItem?
+    var idleGeometryReconcileToken: UUID?
+    var idleGeometryReconcileInFlight = false
 
     init(
         availabilityOverlay: ProductionGUIHostAvailabilityOverlayView,

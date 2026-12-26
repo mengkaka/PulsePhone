@@ -86,7 +86,7 @@
 | `OBS-060` | Live Preview Audio 将无关聚合输入当成手机音源，失败后仍显示选中 | Medium | `resolved` | `98904ef` 限定同源采集；0.2.6 (1) 隔离包普通 iPhone 与 Duo 双机听音验收通过 |
 | `OBS-061` | 非 `rot0` 原生面板（iPad Pro 11"）忽略 `nativeOrientation` 导致四方向触控坐标错位 | High | `resolved` | `d6d2232`/`e7c7955`；`iPad8,1` 四方向画图与 `rotate` 确认通过，集成分支 `make build` 与 `make check` 通过 |
 | `OBS-062` | Live 窗口 `18 pt` 边缘吸附误将贴边按钮点击改写为系统边缘手势 | Medium | `open` | `iPad8,1` Procreate 撤销按钮（`x=0.025`）A/B 实证；需先修订 PRD/TRD 边缘判定合同 |
-| `OBS-063` | 单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180° | Medium | `open` | `iPad8,1` 倒竖屏与横屏 180° 翻转复现；需设计不阻塞首触的后台/事件几何同步方案 |
+| `OBS-063` | 单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180° | Medium | `investigating` | TRD 06 §27.1.4 更新与空闲低频幂等几何复核已实现；单测与 `iPad8,1` 180° 双向翻转自动收敛实测通过，待批次 `make check` 收尾 |
 | `OBS-064` | `CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热 | Medium | `investigating` | 发送前预检重开、发送后失效清理与冷启动几何刷新已实现；Go/Swift 定向回归与 `iPad8,1` 冷启动 CLI 实测通过，待批次 `make check` 收尾 |
 
 ## OBS-001：关闭已绑定视频的 live 窗口时 GUIHost 崩溃
@@ -1809,12 +1809,12 @@ GUIHost 已关闭；任务开始前已存在的全局 Runtime 保持不变。关
 
 ## OBS-063：单屏设备 Live 会话内同比例 180° 物理翻转不刷新缓存几何，导致触控反向 180°
 
-- 2026-12-26，`open`，Medium，PRD §8.4、TRD 06 §26.1/§26.2。
+- 2026-12-26，`investigating`，Medium，PRD §8.4、TRD 06 §26.1/§26.2/§27.1.4。
 - 实测现象：在已打开的 Live 会话中将设备原地物理翻转 180°（iPad 正竖屏 ↔ 倒竖屏，或 iPhone/iPad 左横屏 ↔ 右横屏），画面因采集端自动正向旋转而显示正常，但后续点击落点与滑动方向全部反 180°（`(1-x, 1-y)`），直到发生 90° 横竖切换、成功 `rotate` 或重连 Live 才恢复。
 - 根因：1）AVFoundation `CMSampleBuffer` 在 180° 翻转前后宽高完全相同（如 `1200×1718` 或 `1718×1200`），`ProductionVideoSession` 不推进 `formatRevision`，`ProductionGUIHost.applyVideoPresentation()` 不触发 `displayGeometry` 刷新；2）单内建屏设备为保障首触延迟（TRD 06 §26.1），`GoHelpers/internal/coredevice/touch_target.go` 在 `builtInCount == 1` 时走 `mainTouchscreen` 快路径不读取 `getdisplayinfo`，Runtime `StreamOpen` 仅核对缓存的 `currentGeometry`，使过期方向一直保留。
-- 影响范围：所有单内建屏 iPhone（`landscapeLeft ↔ landscapeRight`）与 iPad（`portrait ↔ portraitUpsideDown`、`landscapeLeft ↔ landscapeRight`）。
-- 关闭条件：在不增加 `mouseDown` 首触关键路径阻塞延迟的前提下（TRD 06 §26.1），补充事件驱动或低频/空闲异步几何复核机制并在方向变更时原子推进 `geometryRevision` 同步 GUI/Runtime；单测与真机 180° 物理翻转后立即点击/滑动验收通过。
-- 唯一下一动作：确认后台异步复核周期与合同边界（TRD 06 §26.1）后实施修复。
+- 修复与局部验证：合同 `7842b41`（TRD 06 §27.1.4），实现 `ProductionGUIHostWindowController` 空闲低频（1.5 s）与窗口激活时的静默幂等 `captureReady` 几何复核（仅在无活跃手势、无旋转、无 live resize 且视频在线时运行；几何未变零 UI 扰动，方向变更时原子采纳新 `geometryRevision` 并同步 model/video binding/interaction view）。Swift 定向回归（`testCaptureReadyAdoptionHandlesSameAspect180DegreeFlipsWithoutVideoFormatChange`、`testIdleGeometryReconcileEligibilityRespectsActiveGestureRotateAndResize`）通过；开发包（`4c135564c9c3…`）在 `iPad8,1` 实测 `formatRevision=1 (1200×1718)` 全程不变下，外部 180° 翻转 `portrait → portraitUpsideDown → portrait` 自动采纳 `geometryRevision 1 → 2 → 3`。
+- 关闭条件：本批次合并后完成集成分支 `make build && make check`。
+- 唯一下一动作：合入 `OBS-063` 后继续修复 `OBS-062`，最后统一跑集成分支完整 `make build && make check` 关闭。
 
 ## OBS-064：`CoreDevice` 方向控制连接失效后永不重连，且冷启动 CLI `rotate` 缺少几何预热
 
