@@ -266,7 +266,7 @@ public final class ProductionGUIHostWindowController:
             2_000_000_000,
             5_000_000_000,
         ]
-        self.idleGeometryReconcileInterval = 1.5
+        self.idleGeometryReconcileInterval = 0.35
         self.toolbarRepositoryRoot = Bundle.main.resourceURL
         self.presentsWindows = true
         self.windowIsKey = nil
@@ -1892,6 +1892,9 @@ public final class ProductionGUIHostWindowController:
             }
             state.pointerGestureInProgress = false
             state.pointerController = PointerInteractionController()
+            if state.captureReadyCommitted {
+                scheduleIdleGeometryReconcile(in: state)
+            }
             return true
         } catch {
             recordPointerFailure(

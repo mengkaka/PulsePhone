@@ -63,7 +63,7 @@ public struct PointerInteractionController: Sendable {
     public static let edgeSlopPoints = 28.0
     public static let edgeSnapPoints = 18.0
     public static let edgeGestureDragThresholdPoints = 6.0
-    public static let edgeTapHoldCommitMilliseconds: UInt64 = 140
+    public static let edgeTapHoldCommitMilliseconds: UInt64 = 300
 
     private struct ActiveInteraction: Sendable {
         var geometry: GeometryAssertionDTO
@@ -199,6 +199,9 @@ public struct PointerInteractionController: Sendable {
         try validate(point: point, rect: visibleImageRect, requiresInitialHit: false)
         let dx = point.x - pending.startPoint.x
         let dy = point.y - pending.startPoint.y
+        guard hypot(dx, dy) >= Self.edgeGestureDragThresholdPoints else {
+            return []
+        }
         if let matchedEdge = matchedInwardEdge(
             candidates: pending.candidateEdges,
             dx: dx,
@@ -223,28 +226,25 @@ public struct PointerInteractionController: Sendable {
             )
             return [beginFrame, moveFrame]
         }
-        if hypot(dx, dy) >= Self.edgeGestureDragThresholdPoints {
-            pendingEdge = nil
-            let unsnappedBegin = try project(
-                pending.startPoint,
-                in: pending.startRect,
-                requiresInitialHit: false,
-                allowEdgeSnap: false
-            )
-            let beginFrame = activate(
-                geometry: pending.geometry,
-                point: unsnappedBegin.point,
-                edge: .none
-            )
-            let moveFrame = try makeActiveFrame(
-                kind: .move,
-                point: point,
-                visibleImageRect: visibleImageRect,
-                endsInteraction: false
-            )
-            return [beginFrame, moveFrame]
-        }
-        return []
+        pendingEdge = nil
+        let unsnappedBegin = try project(
+            pending.startPoint,
+            in: pending.startRect,
+            requiresInitialHit: false,
+            allowEdgeSnap: false
+        )
+        let beginFrame = activate(
+            geometry: pending.geometry,
+            point: unsnappedBegin.point,
+            edge: .none
+        )
+        let moveFrame = try makeActiveFrame(
+            kind: .move,
+            point: point,
+            visibleImageRect: visibleImageRect,
+            endsInteraction: false
+        )
+        return [beginFrame, moveFrame]
     }
 
     public mutating func end(
@@ -484,31 +484,46 @@ public struct PointerInteractionController: Sendable {
         dx: Double,
         dy: Double
     ) -> PointerEdgeClassification? {
-        var best: (edge: PointerEdgeClassification, inward: Double)?
+        var best: (
+            edge: PointerEdgeClassification,
+            inward: Double,
+            isVertical: Bool
+        )?
         for edge in candidates {
             let inward: Double
             let parallel: Double
+            let isVertical: Bool
             switch edge {
             case .left:
                 inward = dx
                 parallel = abs(dy)
+                isVertical = false
             case .right:
                 inward = -dx
                 parallel = abs(dy)
+                isVertical = false
             case .top:
                 inward = dy
                 parallel = abs(dx)
+                isVertical = true
             case .bottom:
                 inward = -dy
                 parallel = abs(dx)
+                isVertical = true
             case .none:
                 continue
             }
-            guard inward >= Self.edgeGestureDragThresholdPoints,
-                  inward >= parallel
-            else { continue }
-            if best == nil || inward > best!.inward {
-                best = (edge, inward)
+            guard inward > 0, inward >= parallel * 0.5 else { continue }
+            if let current = best {
+                if inward > current.inward + 0.5
+                    || (abs(inward - current.inward) <= 0.5
+                        && isVertical
+                        && !current.isVertical)
+                {
+                    best = (edge, inward, isVertical)
+                }
+            } else {
+                best = (edge, inward, isVertical)
             }
         }
         return best?.edge

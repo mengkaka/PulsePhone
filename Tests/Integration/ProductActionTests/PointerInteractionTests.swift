@@ -155,6 +155,37 @@ final class PointerInteractionTests: XCTestCase {
         XCTAssertEqual(topFrames[0].edge, .top)
         XCTAssertEqual(topFrames[0].point.y, "0")
 
+        // Top-right corner 45-degree diagonal pull-down (Control Center: dx=-4.5, dy=+4.5, hypot=6.36 >= 6)
+        // must NOT fall through to edge=none; tie-breaker selects top edge.
+        var topRightDiagonal = PointerInteractionController()
+        XCTAssertTrue(try topRightDiagonal.beginGesture(
+            at: PointerViewPoint(x: 365, y: 10),
+            visibleImageRect: rect,
+            geometry: geometry()
+        ).isEmpty)
+        let ccFrames = try topRightDiagonal.moveGesture(
+            to: PointerViewPoint(x: 360.5, y: 14.5),
+            visibleImageRect: rect
+        )
+        XCTAssertEqual(ccFrames.count, 2)
+        XCTAssertEqual(ccFrames[0].edge, .top)
+        XCTAssertEqual(ccFrames[0].point.y, "0")
+
+        // Angled bottom swipe UP (dx=+4, dy=-5, hypot=6.4 >= 6) commits bottom edge.
+        var bottomAngled = PointerInteractionController()
+        XCTAssertTrue(try bottomAngled.beginGesture(
+            at: PointerViewPoint(x: 187.5, y: 527),
+            visibleImageRect: rect,
+            geometry: geometry()
+        ).isEmpty)
+        let angledFrames = try bottomAngled.moveGesture(
+            to: PointerViewPoint(x: 191.5, y: 522),
+            visibleImageRect: rect
+        )
+        XCTAssertEqual(angledFrames.count, 2)
+        XCTAssertEqual(angledFrames[0].edge, .bottom)
+        XCTAssertEqual(angledFrames[0].point.y, "1")
+
         // Outer slop (outside visibleImageRect) still commits immediately on begin.
         var outer = PointerInteractionController()
         let outerFrames = try outer.beginGesture(
